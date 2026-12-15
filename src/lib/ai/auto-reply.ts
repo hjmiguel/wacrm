@@ -13,6 +13,11 @@ import {
 } from '@/lib/flows/meta-send'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+import {
+  callKiesseBrain,
+  loadKiesseBridgeConfig,
+  type KiesseBridgeConfig,
+} from './kiesse-bridge'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -60,6 +65,12 @@ export async function dispatchInboundToAiReply(
 
   try {
     const db = supabaseAdmin()
+
+    // Kiesse brain bridge: inert unless KIESSE_BRAIN_* env is set, and then
+    // only for the allowlisted phone_number_id(s). Everything else falls
+    // through to the normal BYO-provider path below.
+    const bridge = loadKiesseBridgeConfig()
+    if (bridge && (await dispatchViaKiesse(db, bridge, args))) return
 
     const config = await loadAiConfig(db, accountId)
     if (!config || !config.autoReplyEnabled) return
@@ -223,6 +234,158 @@ export async function dispatchInboundToAiReply(
     })
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
+  }
+}
+
+/**
+ * Auto-reply through the Kiesse brain (see kiesse-bridge.ts). Returns true
+ * when this account's WhatsApp number is allowlisted — i.e. the inbound was
+ * handled here, whether or not a reply was sent — and false when the normal
+ * AI path should run instead.
+ *
+ * Same contract as the normal path: eligibility gates, never throws past the
+ * caller's try/catch. Human takeover reuses the existing fields: a human
+ * assignment or `ai_autoreply_disabled` silences Kiesse until "Resume AI".
+ * A Kiesse handoff pauses the bot, stores the summary and (when configured)
+ * assigns the handoff agent.
+ */
+async function dispatchViaKiesse(
+  db: ReturnType<typeof supabaseAdmin>,
+  bridge: KiesseBridgeConfig,
+  args: DispatchArgs,
+): Promise<boolean> {
+  const {
+    accountId,
+    conversationId,
+    contactId,
+    configOwnerUserId,
+    inboundMessageId,
+  } = args
+
+  const { data: wa } = await db
+    .from('whatsapp_config')
+    .select('phone_number_id')
+    .eq('account_id', accountId)
+    .maybeSingle()
+  if (!wa || !bridge.phoneNumberIds.has(String(wa.phone_number_id))) {
+    return false
+  }
+
+  const { data: autoResponders } = await db
+    .from('automations')
+    .select('id')
+    .eq('account_id', accountId)
+    .eq('is_active', true)
+    .in('trigger_type', ['new_message_received', 'keyword_match'])
+    .limit(1)
+  if (autoResponders && autoResponders.length > 0) return true
+
+  const { data: conv, error: convErr } = await db
+    .from('conversations')
+    .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
+    .eq('id', conversationId)
+    .maybeSingle()
+  if (convErr || !conv) return true
+  if (conv.assigned_agent_id) return true // a human owns this thread
+  if (conv.ai_autoreply_disabled) return true // paused / handed off
+  if ((conv.ai_reply_count ?? 0) >= bridge.maxReplies) return true
+
+  const messages = await buildConversationContext(db, conversationId)
+  if (messages.length === 0) return true
+
+  const acctLimit = checkRateLimit(
+    `ai-autoreply:${accountId}`,
+    RATE_LIMITS.aiAutoReplyAccount,
+  )
+  if (!acctLimit.success) {
+    console.warn(
+      `[kiesse bridge] account ${accountId} hit the per-account rate limit — skipping this inbound.`,
+    )
+    return true
+  }
+
+  const { data: contact } = await db
+    .from('contacts')
+    .select('phone')
+    .eq('id', contactId)
+    .maybeSingle()
+  const phone = typeof contact?.phone === 'string' ? contact.phone : ''
+  if (!phone || !inboundMessageId) return true
+
+  // "typing…" lasts 25 s on Meta's side and Kiesse's tool loop can take
+  // longer, so refresh it until the answer is back.
+  let typingTimer: ReturnType<typeof setInterval> | undefined
+  try {
+    await showTypingIndicator(db, accountId, inboundMessageId)
+    typingTimer = setInterval(() => {
+      void showTypingIndicator(db, accountId, inboundMessageId)
+    }, 20_000)
+
+    let result
+    try {
+      result = await callKiesseBrain({
+        config: bridge,
+        phone,
+        wamid: inboundMessageId,
+        text: latestUserMessage(messages),
+        history: messages.map((m) => ({
+          role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
+          text: m.content,
+        })),
+      })
+    } catch (err) {
+      // Leave the inbound in the inbox for a human; no partial send.
+      console.error('[kiesse bridge] brain call failed:', err)
+      return true
+    }
+
+    if (await hasNewerInbound(db, conversationId, inboundMessageId)) {
+      return true
+    }
+
+    if (result.handoff.requested) {
+      const note = (result.handoff.summary || result.handoff.reason).trim()
+      await db
+        .from('conversations')
+        .update({
+          ai_autoreply_disabled: true,
+          ai_handoff_summary: `🤖 Kiesse: ${note}`.slice(0, 1500),
+        })
+        .eq('id', conversationId)
+      const aiConfig = await loadAiConfig(db, accountId, {
+        requireActive: false,
+      }).catch(() => null)
+      if (aiConfig?.handoffAgentId) {
+        await db
+          .from('conversations')
+          .update({ assigned_agent_id: aiConfig.handoffAgentId })
+          .eq('id', conversationId)
+          .is('assigned_agent_id', null)
+      }
+    }
+
+    for (const text of result.replies) {
+      const { data: claimed, error: claimErr } = await db.rpc(
+        'claim_ai_reply_slot',
+        { conversation_id: conversationId, max_replies: bridge.maxReplies },
+      )
+      if (claimErr) {
+        console.error('[kiesse bridge] claim_ai_reply_slot failed:', claimErr)
+        break
+      }
+      if (claimed !== true) break
+      await engineSendText({
+        accountId,
+        userId: configOwnerUserId,
+        conversationId,
+        contactId,
+        text,
+        aiGenerated: true,
+      })
+    }
+    return true
+  } finally {
+    if (typingTimer) clearInterval(typingTimer)
   }
 }
 
