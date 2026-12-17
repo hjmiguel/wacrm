@@ -135,3 +135,92 @@ END;
 $$;
 
 ROLLBACK;
+
+-- Kiesse native mirror acceptance checks: synthetic data only, rolled back.
+BEGIN;
+INSERT INTO auth.users (id,email) VALUES
+ ('a1000000-0000-4000-8000-000000000001','kiesse-mirror@ci.test'),
+ ('a1000000-0000-4000-8000-000000000002','kiesse-direct@ci.test');
+
+DO $$
+DECLARE
+ a uuid;
+ b uuid;
+ r jsonb;
+ t timestamptz := now();
+ c uuid;
+BEGIN
+ SELECT account_id INTO STRICT a FROM profiles WHERE user_id='a1000000-0000-4000-8000-000000000001';
+ SELECT account_id INTO STRICT b FROM profiles WHERE user_id='a1000000-0000-4000-8000-000000000002';
+ INSERT INTO whatsapp_config(user_id,account_id,phone_number_id,access_token)
+ VALUES ('a1000000-0000-4000-8000-000000000002',b,'90000000002','synthetic');
+ INSERT INTO kiesse_mirror_accounts(account_id,phone_number_id) VALUES (a,'90000000001');
+
+ BEGIN
+  INSERT INTO kiesse_mirror_accounts(account_id,phone_number_id) VALUES(b,'90000000003');
+  RAISE EXCEPTION 'expected mirror guard';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'mirror account must not have a WhatsApp configuration' THEN RAISE; END IF;
+ END;
+ BEGIN
+  INSERT INTO whatsapp_config(user_id,account_id,phone_number_id,access_token)
+  VALUES ('a1000000-0000-4000-8000-000000000001',a,'90000000004','synthetic');
+  RAISE EXCEPTION 'expected direct send guard';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'direct WhatsApp configuration forbidden for mirror account' THEN RAISE; END IF;
+ END;
+ BEGIN
+  PERFORM mirror_kiesse_event(a,'90000000001','wamid.disabled','+15550100001','inbound','disabled',t,false);
+  RAISE EXCEPTION 'expected disabled mirror rejection';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'mirror channel unavailable' THEN RAISE; END IF;
+ END;
+
+ UPDATE kiesse_mirror_accounts SET enabled=true WHERE account_id=a;
+ PERFORM set_config('ci.kiesse_account',a::text,true);
+ PERFORM set_config('ci.kiesse_timestamp',t::text,true);
+ IF has_table_privilege('anon','public.kiesse_mirror_receipts','SELECT')
+ OR has_table_privilege('authenticated','public.kiesse_mirror_receipts','INSERT')
+ OR has_function_privilege('authenticated','public.mirror_kiesse_event(uuid,text,text,text,text,text,timestamptz,boolean)','EXECUTE')
+ OR has_function_privilege('anon','public.mirror_kiesse_event(uuid,text,text,text,text,text,timestamptz,boolean)','EXECUTE')
+ THEN RAISE EXCEPTION 'mirror privileges too broad'; END IF;
+END;
+$$;
+
+SET LOCAL ROLE service_role;
+DO $$
+DECLARE
+ a uuid := current_setting('ci.kiesse_account')::uuid;
+ t timestamptz := current_setting('ci.kiesse_timestamp')::timestamptz;
+ r jsonb;
+ c uuid;
+BEGIN
+ r := mirror_kiesse_event(a,'90000000001','wamid.first','+15550100001','inbound','newest',t,false);
+ IF r->>'duplicate' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'first event rejected'; END IF;
+ c := (r->>'conversation_id')::uuid;
+ FOR i IN 1..10 LOOP
+  r := mirror_kiesse_event(a,'90000000001','wamid.first','+15550100001','inbound','newest',t,false);
+  IF r->>'duplicate' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'retry not deduplicated'; END IF;
+ END LOOP;
+ r := mirror_kiesse_event(a,'90000000001','wamid.outbound','+15550100001','outbound','older',t-interval '1 minute',false);
+ IF r->>'duplicate' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'outbound event rejected'; END IF;
+ r := mirror_kiesse_event(a,'90000000001','wamid.outbound','+15550100001','outbound','older',t-interval '1 minute',false);
+ IF r->>'duplicate' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'outbound retry duplicated'; END IF;
+ BEGIN
+  PERFORM mirror_kiesse_event(a,'90000000099','wamid.wrong','+15550100001','inbound','wrong',t,false);
+  RAISE EXCEPTION 'expected wrong-channel rejection';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'mirror channel unavailable' THEN RAISE; END IF;
+ END;
+ IF (SELECT count(*) FROM messages WHERE conversation_id=c) <> 2 THEN
+  RAISE EXCEPTION 'unexpected message count'; END IF;
+ IF (SELECT count(*) FROM kiesse_mirror_receipts WHERE account_id=a) <> 2 THEN
+  RAISE EXCEPTION 'unexpected receipt count'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM conversations WHERE id=c AND account_id=a
+   AND unread_count=1 AND last_message_text='newest' AND ai_autoreply_disabled)
+ THEN RAISE EXCEPTION 'conversation state incorrect'; END IF;
+ RAISE NOTICE 'Kiesse mirror sequential replay, channel guards and privileges passed';
+END;
+$$;
+RESET ROLE;
+ROLLBACK;
