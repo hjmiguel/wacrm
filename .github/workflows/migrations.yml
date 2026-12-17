@@ -82,3 +82,49 @@ jobs:
         run: |
           db=$(docker ps --filter name=supabase_db_ --format '{{.Names}}' | head -n 1)
           docker exec -i "$db" psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/ci/tenant-write-checks.sql
+
+      - name: Check ten concurrent Kiesse retries
+        shell: bash
+        run: |
+          set -euo pipefail
+          db=$(docker ps --filter name=supabase_db_ --format '{{.Names}}' | head -n 1)
+          test -n "$db"
+          # This database is a disposable local container, never a linked project.
+          docker exec -i "$db" psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO auth.users (id,email) VALUES
+            ('a2000000-0000-4000-8000-000000000001','kiesse-concurrent@ci.test');
+          INSERT INTO public.kiesse_mirror_accounts(account_id,phone_number_id,enabled)
+          SELECT account_id,'90000000009',true FROM public.profiles
+          WHERE user_id='a2000000-0000-4000-8000-000000000001';
+          SQL
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          pids=()
+          for i in {1..10}; do
+            docker exec "$db" psql -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 -c "
+              SET ROLE service_role;
+              SELECT public.mirror_kiesse_event(
+                (SELECT account_id FROM public.kiesse_mirror_accounts WHERE phone_number_id='90000000009'),
+                '90000000009','wamid.concurrent','+15550100009','inbound','concurrent',now(),false
+              )->>'duplicate';
+            " > "$tmp/$i" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          cat "$tmp"/{1..10} > "$tmp/results"
+          test "$(grep -cx false "$tmp/results")" = 1
+          test "$(grep -cx true "$tmp/results")" = 9
+          docker exec -i "$db" psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE a uuid;
+          BEGIN
+            SELECT account_id INTO STRICT a FROM public.kiesse_mirror_accounts WHERE phone_number_id='90000000009';
+            IF (SELECT count(*) FROM public.kiesse_mirror_receipts WHERE account_id=a) <> 1
+              OR (SELECT count(*) FROM public.messages m JOIN public.conversations c ON c.id=m.conversation_id
+                    WHERE c.account_id=a AND m.message_id='wamid.concurrent') <> 1
+              OR (SELECT sum(unread_count) FROM public.conversations WHERE account_id=a) IS DISTINCT FROM 1::bigint
+            THEN RAISE EXCEPTION 'concurrent mirror replay produced incorrect state'; END IF;
+            RAISE NOTICE 'Kiesse concurrent replay passed: one message, one receipt, one unread';
+          END;
+          $$;
+          SQL
