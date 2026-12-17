@@ -14,7 +14,7 @@ export type MirrorEvent = {
   ai_generated: boolean
 }
 
-export function mirrorConfig(env: NodeJS.ProcessEnv = process.env): MirrorConfig | null {
+export function mirrorConfig(env: Readonly<Record<string, string | undefined>> = process.env): MirrorConfig | null {
   const secret = env.KIESSE_MIRROR_SECRET
   const accountId = env.KIESSE_MIRROR_ACCOUNT_ID
   const phoneNumberId = env.KIESSE_MIRROR_PHONE_NUMBER_ID
