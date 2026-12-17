@@ -59,7 +59,8 @@ declare
   v_message uuid;
 begin
   if p_account_id is null or p_phone_number_id is null or
-     p_wamid is null or p_wamid !~ '^wamid\.[A-Za-z0-9_+/=-]{1,506}$' or
+     p_wamid is null or length(p_wamid) not between 7 and 512 or
+     p_wamid !~ '^wamid\.[A-Za-z0-9_+/=-]+$' or
      p_contact_phone is null or p_contact_phone !~ '^\+[1-9][0-9]{7,14}$' or
      p_direction is null or p_direction not in ('inbound', 'outbound') or
      p_body is null or length(btrim(p_body)) = 0 or length(p_body) > 10000 or
