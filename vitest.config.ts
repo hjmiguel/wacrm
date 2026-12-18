@@ -1,9 +1,14 @@
 import { defineConfig } from "vitest/config";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   resolve: {
     tsconfigPaths: true,
-    alias: { "@app-messages": new URL("./messages/en.json", import.meta.url).pathname },
+    // Test files are excluded from the production tsconfig. Resolve @/ explicitly.
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      "@app-messages": fileURLToPath(new URL("./messages/en.json", import.meta.url)),
+    },
   },
   test: {
     environment: "node",

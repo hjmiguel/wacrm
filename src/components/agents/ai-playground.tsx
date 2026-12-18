@@ -14,7 +14,7 @@ interface Turn {
   handoff?: boolean;
 }
 
-export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
+export function AiPlayground({ onGoToSetup, profile }: { onGoToSetup?: () => void; profile?: 'clientes' | 'parceiros' }) {
   const t = useTranslations('Agents.playground');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
@@ -40,6 +40,7 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
         // Send only role+content — the server ignores anything else.
         body: JSON.stringify({
           messages: next.map((t) => ({ role: t.role, content: t.content })),
+          ...(profile ? { profile } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -87,7 +88,7 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
           <Bot className="h-4 w-4 text-primary" />
-          <span className="text-sm font-medium text-foreground">{t('title')}</span>
+          <span className="text-sm font-medium text-foreground">{profile === 'clientes' ? 'Kiesse Clientes' : profile === 'parceiros' ? 'Kiesse Parceiros' : t('title')}</span>
           <span className="text-xs text-muted-foreground">
             {t('subtitle')}
           </span>
