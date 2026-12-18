@@ -1,6 +1,7 @@
 'use client';
 
-import { Suspense, useMemo, type ReactNode } from 'react';
+import { Suspense, useMemo, useEffect, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 
@@ -11,6 +12,10 @@ import { SettingsOverview } from '@/components/settings/settings-overview';
 import { ProfileForm } from '@/components/settings/profile-form';
 import { SecurityPanel } from '@/components/settings/security-panel';
 import { AppearancePanel } from '@/components/settings/appearance-panel';
+import { CheckCircle2, AlertTriangle, RotateCcw, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { QuickRepliesManager } from '@/components/settings/quick-replies-manager';
@@ -75,7 +80,7 @@ function SettingsPageInner() {
     profile: <ProfileForm />,
     security: <SecurityPanel />,
     appearance: <AppearancePanel />,
-    whatsapp: <WhatsAppConfig />,
+    whatsapp: <ChannelWhatsAppConfig />,
     templates: <TemplateManager />,
     'quick-replies': <QuickRepliesManager />,
     fields: <FieldsAndTagsPanel />,
@@ -103,3 +108,110 @@ function SettingsPageInner() {
     </div>
   );
 }
+
+type MirrorChannel = {
+  phone_number_id: string;
+  label: string;
+  phone: string | null;
+  agent: string | null;
+  profile_mode: string | null;
+  enabled: boolean;
+  routing_ready: boolean;
+  receipts: number;
+};
+
+type ChannelDiagnostic = { mode: 'direct' | 'mirror'; channels: MirrorChannel[] };
+
+function ChannelWhatsAppConfig() {
+  const { accountId, loading, profileLoading } = useAuth();
+  const [result, setResult] = useState<{ accountId: string; data: ChannelDiagnostic } | null>(null);
+  const [failedAccount, setFailedAccount] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!accountId || loading || profileLoading) return;
+    const controller = new AbortController();
+    fetch('/api/kiesse/mirror', { cache: 'no-store', signal: controller.signal })
+      .then(async res => {
+        if (!res.ok) throw new Error('diagnostic unavailable');
+        const data: ChannelDiagnostic = await res.json();
+        if (data.mode !== 'direct' && data.mode !== 'mirror') throw new Error('invalid diagnostic');
+        if (!controller.signal.aborted) {
+          setResult({ accountId, data });
+          setFailedAccount(null);
+        }
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailedAccount(accountId); });
+    return () => controller.abort();
+  }, [accountId, loading, profileLoading, revision]);
+
+  function refresh() {
+    setResult(null);
+    setFailedAccount(null);
+    setRevision(n => n + 1);
+  }
+
+  if (loading || profileLoading || !accountId) return <Loader2 className="size-5 animate-spin" />;
+  if (failedAccount === accountId) return (
+    <Alert>
+      <AlertTitle>Diagnóstico da conexão indisponível</AlertTitle>
+      <AlertDescription>Por segurança, a configuração directa fica oculta até confirmar o tipo de integração.</AlertDescription>
+      <Button className="mt-3" variant="outline" onClick={refresh}>Tentar novamente</Button>
+    </Alert>
+  );
+  if (!result || result.accountId !== accountId) return <Loader2 className="size-5 animate-spin" />;
+  if (result.data.mode === 'direct') return <WhatsAppConfig key={accountId} />;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold">Conexões WhatsApp</h2>
+          <p className="text-sm text-muted-foreground">Canais da empresa · supervisão e histórico</p>
+        </div>
+        <Button variant="outline" onClick={refresh}><RotateCcw className="mr-2 size-4" /> Actualizar diagnóstico</Button>
+      </div>
+      <Alert>
+        <CheckCircle2 className="size-4" />
+        <AlertTitle>Envio exclusivo pela Mbanji</AlertTitle>
+        <AlertDescription>O CRM recebe o histórico. O envio directo, os agentes em produção e as automações de envio continuam bloqueados nesta fase para evitar duplicação.</AlertDescription>
+      </Alert>
+      <div className="grid gap-4 xl:grid-cols-2">
+        {result.data.channels.map(channel => {
+          const ready = channel.enabled && channel.routing_ready;
+          return (
+            <Card key={channel.phone_number_id}>
+              <CardHeader>
+                <CardTitle>{channel.agent || channel.label || 'Canal WhatsApp'}</CardTitle>
+                <CardDescription>{channel.phone || channel.label || 'Número por associar'}</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex gap-2 items-center text-sm font-medium">
+                  {ready ? <CheckCircle2 className="size-4 text-emerald-500" /> : <AlertTriangle className="size-4 text-amber-500" />}
+                  {ready ? 'Espelhamento configurado' : 'Espelhamento indisponível'}
+                </div>
+                <dl className="space-y-2 text-sm">
+                  <div><dt className="text-muted-foreground">Phone Number ID</dt><dd className="font-mono break-all">{channel.phone_number_id}</dd></div>
+                  <div><dt className="text-muted-foreground">Mensagens únicas registadas</dt><dd>{channel.receipts.toLocaleString('pt-PT')}</dd></div>
+                  <div><dt className="text-muted-foreground">Agente no CRM</dt><dd>{channel.agent ? channel.agent + (channel.profile_mode === 'test' ? ' · teste' : '') : 'Sem associação confirmada'}</dd></div>
+                  <div><dt className="text-muted-foreground">Envio directo Meta / CRM</dt><dd>Desactivado</dd></div>
+                </dl>
+                <div className="flex flex-wrap gap-2">
+                  <Link className="text-sm text-primary underline" href="/agents">Editar agentes</Link>
+                  <Link className="text-sm text-primary underline" href="/inbox">Caixa de entrada</Link>
+                  <Link className="text-sm text-primary underline" href="/pipelines">Pipelines</Link>
+                  <Link className="text-sm text-primary underline" href="/flows">Fluxos</Link>
+                  <Link className="text-sm text-primary underline" href="/automations">Automações</Link>
+                  <Link className="text-sm text-primary underline" href="/settings?tab=templates">Modelos</Link>
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+      {result.data.channels.length === 0 && <Alert><AlertTitle>Nenhum canal registado</AlertTitle><AlertDescription>Rever o registo de canais no servidor; o envio directo continua bloqueado.</AlertDescription></Alert>}
+      <p className="text-xs text-muted-foreground">O diagnóstico confirma a configuração do espelhamento e os registos recebidos; não testa a disponibilidade da Meta nem envia mensagens.</p>
+    </div>
+  );
+}
+
