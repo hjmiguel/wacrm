@@ -46,15 +46,70 @@ export async function PATCH(request: Request) {
   }
 }
 
-// Explicit admin diagnostic only. No incoming message, no model call, no sender.
-export async function POST() {
+// Only fixed, read-only operations may be selected from this admin panel.
+const PILOT_QUERIES = ['status', 'pendentes', 'confirmadas', 'recentes', 'anuncios', 'receitas'] as const
+type PilotQuery = typeof PILOT_QUERIES[number]
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function value(row: Record<string, unknown>, key: string): string {
+  const v = row[key]
+  return typeof v === 'string' ? v.slice(0, 200) : typeof v === 'number' && Number.isFinite(v) ? String(v) : '—'
+}
+
+function summarize(query: PilotQuery, data: Record<string, unknown>): string[] | null {
+  if ('erro' in data || 'error' in data) return null
+  if (query === 'receitas') {
+    const awaiting = record(data.aguardam_pagamento_do_cliente)
+    if (!awaiting || typeof data.valor_bruto !== 'string' || typeof data.valor_liquido_estimado !== 'string') return null
+    return [
+      'Desde: ' + value(data, 'desde'),
+      'Valor bruto registado: ' + value(data, 'valor_bruto'),
+      'Comissão Mbanji: ' + value(data, 'comissao_mbanji_registada'),
+      'Taxas de serviço: ' + value(data, 'taxas_servico_parceiro'),
+      'Líquido estimado: ' + value(data, 'valor_liquido_estimado'),
+      'Reservas pagas por liquidar: ' + value(data, 'reservas_pagas_por_liquidar_ao_parceiro'),
+      'Aguardam pagamento: ' + value(awaiting, 'quantidade') + ' · ' + value(awaiting, 'valor'),
+      'Pendentes de confirmação: ' + value(data, 'pendentes_de_confirmacao'),
+      'Estimativa baseada nas reservas; consulte o extracto oficial no painel Mbanji.',
+    ]
+  }
+  const listings = query === 'anuncios'
+  const entries = listings ? data.anuncios : data.reservas
+  if (!Array.isArray(entries)) return null
+  if (entries.length === 0) return [listings ? 'Não há anúncios associados ao piloto.' : 'Não há reservas neste filtro.']
+  const rows: string[] = []
+  for (const entry of entries.slice(0, listings ? 40 : 10)) {
+    const row = record(entry)
+    if (!row || typeof row[listings ? 'propriedade_id' : 'booking_id'] !== 'number') return null
+    rows.push(listings
+      ? '#' + value(row, 'propriedade_id') + ' · ' + value(row, 'titulo') + '\n' + value(row, 'tipo') + ' · ' + value(row, 'estado') + '\nPreço: ' + value(row, 'preco')
+      : '#' + value(row, 'booking_id') + ' · ' + value(row, 'servico') + '\n' + value(row, 'inicio') + ' a ' + value(row, 'fim') + ' · ' + value(row, 'pessoas') + ' pessoas\nTotal: ' + value(row, 'total') + '\nEstado: ' + value(row, 'estado') + (typeof row.aprovacao === 'string' ? '\nAprovação: ' + value(row, 'aprovacao') : '') + (typeof row.responder_ate === 'string' ? '\nResponder até: ' + value(row, 'responder_ate') : ''))
+  }
+  return rows
+}
+
+// Explicit admin diagnostic and pilot queries. No incoming message, model call or sender.
+export async function POST(request: Request) {
   try {
     const { supabase, accountId } = await requireRole('admin')
     const limit = checkRateLimit(`kiesse-business-pilot:${accountId}`, { limit: 5, windowMs: 60_000 })
     if (!limit.success) return rateLimitResponse(limit)
     const headers = { 'Cache-Control': 'no-store' }
-    const result = (state: string, authenticated: boolean | null = null) =>
-      NextResponse.json({ state, authenticated, whatsapp: 'disabled' }, { headers })
+    const result = (state: string, authenticated: boolean | null = null, lines?: string[]) =>
+      NextResponse.json({ state, authenticated, whatsapp: 'disabled', ...(lines ? { lines } : {}) }, { headers })
+    // Preserve the original empty-body status test; reject malformed or extra input.
+    const raw = await request.text()
+    let query: PilotQuery = 'status'
+    if (raw) {
+      let body: Record<string, unknown> | null = null
+      try { body = record(JSON.parse(raw)) } catch { /* invalid JSON */ }
+      if (!body || Object.keys(body).length !== 1 || typeof body.query !== 'string' || !PILOT_QUERIES.includes(body.query as PilotQuery))
+        return NextResponse.json({ error: 'Consulta inválida' }, { status: 400, headers })
+      query = body.query as PilotQuery
+    }
     const mirror = mirrorConfig()
     // A configured business credential alone may not authorize another tenant.
     if (!mirror || mirror.accountId !== accountId) return result('not_allowed')
@@ -75,7 +130,17 @@ export async function POST() {
     const auth = await readKiesseBusiness({ phoneNumberId, phone, operation: 'partner.auth_status', args: {} })
     if (!auth.ok) return result(auth.reason)
     if (typeof auth.result.autenticado !== 'boolean') return result('unavailable')
-    return result('connected', auth.result.autenticado)
+    if (query === 'status') return result('connected', auth.result.autenticado)
+    if (!auth.result.autenticado) return result('authentication_required', false)
+    const scope = { phoneNumberId, phone }
+    const response = query === 'anuncios'
+      ? await readKiesseBusiness({ ...scope, operation: 'partner.properties.list', args: {} })
+      : query === 'receitas'
+        ? await readKiesseBusiness({ ...scope, operation: 'partner.earnings', args: { periodo: 'mes_actual' } })
+        : await readKiesseBusiness({ ...scope, operation: 'partner.bookings.list', args: { filtro: query, limite: 10 } })
+    if (!response.ok) return result(response.reason)
+    const lines = summarize(query, response.result)
+    return lines ? result('connected', true, lines) : result('unavailable')
   } catch (err) {
     return toErrorResponse(err)
   }
