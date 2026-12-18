@@ -1,3 +1,4 @@
+import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { MAX_BODY, mirrorConfig, parseMirrorEvent, verifyMirrorSignature } from '@/lib/kiesse/native-mirror'
 
@@ -66,5 +67,48 @@ export async function POST(request: Request) {
     return Response.json(data)
   } catch {
     return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+  }
+}
+
+/** Account-scoped, read-only diagnostic. Never sends or changes routing. */
+export async function GET() {
+  try {
+    const { accountId } = await requireRole('viewer')
+    const admin = supabaseAdmin()
+    const { data: rows, error } = await admin.from('kiesse_mirror_accounts')
+      .select('phone_number_id, channel_label, enabled').eq('account_id', accountId)
+      .order('channel_label')
+    if (error) return Response.json({ error: 'Diagnóstico indisponível' }, { status: 503 })
+    const config = mirrorConfig()
+    const configured = config?.accountId === accountId
+    const headers = { 'Cache-Control': 'no-store' }
+    if (!rows?.length && !configured) return Response.json({ mode: 'direct', channels: [] }, { headers })
+    const { data: profiles, error: profileError } = await admin.from('kiesse_agent_profiles')
+      .select('profile_key, display_name, phone, mode').eq('account_id', accountId)
+    if (profileError) return Response.json({ error: 'Diagnóstico indisponível' }, { status: 503 })
+    const channels = await Promise.all((rows ?? []).map(async (row) => {
+      const { count, error: receiptError } = await admin.from('kiesse_mirror_receipts')
+        .select('wamid', { count: 'exact', head: true })
+        .eq('account_id', accountId).eq('phone_number_id', row.phone_number_id)
+      if (receiptError) throw new Error('receipt count unavailable')
+      // Existing channel labels carry the last three digits of the service phone.
+      // Only show an association if exactly one profile matches both label and suffix.
+      const matches = (profiles ?? []).filter(p =>
+        row.channel_label.toLowerCase() === p.profile_key + ' ' + p.phone.slice(-3))
+      const profile = matches.length === 1 ? matches[0] : null
+      return {
+        phone_number_id: row.phone_number_id,
+        label: row.channel_label,
+        phone: profile?.phone ?? null,
+        agent: profile?.display_name ?? null,
+        profile_mode: profile?.mode ?? null,
+        enabled: row.enabled,
+        routing_ready: Boolean(configured && config?.phoneNumberIds.includes(row.phone_number_id)),
+        receipts: count ?? 0,
+      }
+    }))
+    return Response.json({ mode: 'mirror', channels }, { headers })
+  } catch (err) {
+    return toErrorResponse(err)
   }
 }
