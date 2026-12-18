@@ -35,12 +35,23 @@ export async function POST(request: Request) {
   const raw = Buffer.concat(chunks, size)
   if (!verifyMirrorSignature(raw, timestamp, signature, config.secret))
     return Response.json({ error: 'unauthorized' }, { status: 401 })
-  const event = parseMirrorEvent(raw, config.phoneNumberId)
+  const event = parseMirrorEvent(raw, config.phoneNumberIds)
   if (!event) return Response.json({ error: 'invalid_event' }, { status: 422 })
 
   // The only side effect is the transaction below. Never call an AI,
   // outbound API, automation engine, or Meta webhook from this route.
   try {
+    if (event.event_type === 'status') {
+      const { data, error } = await supabaseAdmin().rpc('mirror_kiesse_status', {
+        p_account_id: config.accountId,
+        p_phone_number_id: event.phone_number_id,
+        p_wamid: event.wamid,
+        p_status: event.status,
+      })
+      if (error || !data) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+      return Response.json(data)
+    }
+
     const { data, error } = await supabaseAdmin().rpc('mirror_kiesse_event', {
       p_account_id: config.accountId,
       p_phone_number_id: event.phone_number_id,
