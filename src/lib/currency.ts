@@ -43,6 +43,7 @@ export const CURRENCIES: CurrencyOption[] = [
   { code: "JPY", label: t("JPY"), symbol: "¥" },
   { code: "CNY", label: t("CNY"), symbol: "¥" },
   { code: "AED", label: t("AED"), symbol: "د.إ" },
+  { code: "AOA", label: "Kwanza (Angola)", symbol: "Kz " },
   { code: "ZAR", label: t("ZAR"), symbol: "R" },
   { code: "NGN", label: t("NGN"), symbol: "₦" },
   { code: "SGD", label: t("SGD"), symbol: "S$" },
@@ -70,7 +71,7 @@ export function formatCurrency(
   const code = (currency || DEFAULT_CURRENCY).trim();
   const amount = Number(value) || 0;
   try {
-    return new Intl.NumberFormat(APP_FORMAT_LOCALE, {
+    return new Intl.NumberFormat(code.toUpperCase() === "AOA" ? "pt-AO" : APP_FORMAT_LOCALE, {
       style: "currency",
       currency: code,
       minimumFractionDigits: 0,
