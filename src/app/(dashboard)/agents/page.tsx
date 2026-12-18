@@ -9,30 +9,74 @@ import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
 import { useAuth } from '@/hooks/use-auth';
 import { canEditSettings } from '@/lib/auth/roles';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import { toast } from 'sonner';
 
 type Tab = 'playground' | 'setup' | 'usage';
 
-const KIESSE_PROFILES = {
-  clientes: {
-    name: 'Kiesse Clientes',
-    phone: '+244 976 098 501',
-    description: 'Pesquisa, reservas, pagamentos e atendimento ao cliente.',
-  },
-  parceiros: {
-    name: 'Kiesse Parceiros',
-    phone: '+244 931 795 050',
-    description: 'Disponibilidade, pedidos de reserva, anúncios e receitas.',
-  },
-} as const;
-type KiesseProfile = keyof typeof KIESSE_PROFILES;
+type KiesseProfile = 'clientes' | 'parceiros';
+interface KiesseAgentProfile {
+  profile_key: KiesseProfile;
+  display_name: string;
+  phone: string;
+  instructions: string;
+  mode: 'test';
+}
 
 export default function AgentsPage() {
   const t = useTranslations('Agents');
-  const { accountRole } = useAuth();
+  const { accountRole, accountId } = useAuth();
   const canViewUsage = accountRole ? canEditSettings(accountRole) : false;
   const [tab, setTab] = useState<Tab>('playground');
   const [decided, setDecided] = useState(false);
   const [profile, setProfile] = useState<KiesseProfile | undefined>(undefined);
+  const [profiles, setProfiles] = useState<KiesseAgentProfile[]>([]);
+  const [profilesAccount, setProfilesAccount] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState<KiesseProfile | null>(null);
+  const [drafts, setDrafts] = useState<Partial<Record<KiesseProfile, string>>>({});
+  const visibleProfiles = profilesAccount === accountId ? profiles : [];
+  const activeProfile = visibleProfiles.some((p) => p.profile_key === profile) ? profile : undefined;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!accountId) return;
+    void (async () => {
+      try {
+        const res = await fetch('/api/ai/kiesse-profiles', { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled || !Array.isArray(data.profiles)) return;
+        setProfiles(data.profiles);
+        setProfilesAccount(accountId);
+        setDrafts(Object.fromEntries(data.profiles.map((p: KiesseAgentProfile) => [p.profile_key, p.instructions])));
+      } catch { /* General account configuration remains available. */ }
+    })();
+    return () => { cancelled = true; };
+  }, [accountId]);
+
+  const saveProfile = async (agent: KiesseAgentProfile) => {
+    const instructions = drafts[agent.profile_key]?.trim();
+    if (!instructions || savingProfile || profilesAccount !== accountId) return;
+    setSavingProfile(agent.profile_key);
+    try {
+      const res = await fetch('/api/ai/kiesse-profiles', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile_key: agent.profile_key, instructions }),
+      });
+      if (!res.ok) throw new Error('Não foi possível guardar as instruções.');
+      const data = await res.json();
+      setProfiles((old) => old.map((p) => p.profile_key === agent.profile_key ? data.profile : p));
+      setDrafts((old) => ({ ...old, [agent.profile_key]: data.profile.instructions }));
+      toast.success(`${agent.display_name}: configuração guardada.`);
+    } catch {
+      toast.error('Não foi possível guardar a configuração do agente.');
+    } finally {
+      setSavingProfile(null);
+    }
+  };
 
   // Land first-time users on Setup, returning users on the Playground.
   useEffect(() => {
@@ -65,26 +109,26 @@ export default function AgentsPage() {
         {t('description')}
       </p>
 
-      <section className="mt-6" aria-label="Perfis Kiesse">
-        <h2 className="text-lg font-semibold text-foreground">Kiesse — perfis de teste</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Sem ligação ao WhatsApp ou aos dados de reservas. A IA partilha a chave da conta; as conversas de teste são separadas.</p>
+      {visibleProfiles.length > 0 && <section className="mt-6" aria-label="Perfis Kiesse">
+        <h2 className="text-lg font-semibold text-foreground">Kiesse — agentes da conta</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Cada agente tem instruções próprias. Ambos usam a chave e o modelo da conta. As ligações ao WhatsApp e aos dados de negócio continuam desactivadas nesta fase.</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          {(Object.keys(KIESSE_PROFILES) as KiesseProfile[]).map((id) => {
-            const agent = KIESSE_PROFILES[id];
+          {visibleProfiles.map((agent) => {
+            const id = agent.profile_key;
             return (
-              <button key={id} type="button" aria-pressed={profile === id}
+              <button key={id} type="button" aria-pressed={activeProfile === id}
                 onClick={() => { setProfile(id); setTab('playground'); }}
-                className={`rounded-xl border p-4 text-left transition-colors hover:bg-muted ${profile === id ? 'border-primary bg-primary/5' : 'border-border bg-card'}`}>
-                <span className="block text-base font-semibold text-foreground">{agent.name}</span>
+                className={`rounded-xl border p-4 text-left transition-colors hover:bg-muted ${activeProfile === id ? 'border-primary bg-primary/5' : 'border-border bg-card'}`}>
+                <span className="block text-base font-semibold text-foreground">{agent.display_name}</span>
                 <span className="mt-1 block text-sm text-muted-foreground">{agent.phone}</span>
-                <span className="mt-2 block text-sm text-foreground">{agent.description}</span>
+                <span className="mt-2 block text-sm text-foreground">{id === 'clientes' ? 'Pesquisa, reservas, pagamentos e atendimento.' : 'Disponibilidade, reservas, anúncios e receitas.'}</span>
                 <span className="mt-3 inline-flex rounded-full bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">Testar · WhatsApp desactivado</span>
               </button>
             );
           })}
         </div>
-        {profile && <button type="button" className="mt-3 text-sm text-primary underline" onClick={() => { setProfile(undefined); setTab('playground'); }}>Voltar ao agente geral</button>}
-      </section>
+        {activeProfile && <button type="button" className="mt-3 text-sm text-primary underline" onClick={() => { setProfile(undefined); setTab('playground'); }}>Voltar ao agente geral</button>}
+      </section>}
 
       {decided && (
         <Tabs
@@ -107,10 +151,31 @@ export default function AgentsPage() {
           </TabsList>
 
           <TabsContent value="playground" className="mt-4">
-            <AiPlayground key={profile ?? 'general'} profile={profile} onGoToSetup={() => setTab('setup')} />
+            <AiPlayground key={`${accountId ?? 'no-account'}:${activeProfile ?? 'general'}`} profile={activeProfile} onGoToSetup={() => setTab('setup')} />
           </TabsContent>
 
           <TabsContent value="setup" className="mt-4">
+            {visibleProfiles.length > 0 && (
+              <section aria-label="Configuração independente dos agentes" className="mb-6 space-y-4">
+                <h2 className="text-lg font-semibold text-foreground">Configuração dos agentes Kiesse</h2>
+                <p className="text-sm text-muted-foreground">Instruções guardadas separadamente na sua conta. WhatsApp desactivado; use a Área de testes para validar o comportamento.</p>
+                {visibleProfiles.map((agent) => (
+                  <div key={agent.profile_key} className="space-y-3 rounded-xl border border-border bg-card p-4">
+                    <div><h3 className="font-semibold">{agent.display_name}</h3><p className="text-sm text-muted-foreground">{agent.phone} · Modo de teste</p></div>
+                    <Label htmlFor={`prompt-${agent.profile_key}`}>Instruções do agente</Label>
+                    <Textarea id={`prompt-${agent.profile_key}`} rows={8} maxLength={12000}
+                      value={drafts[agent.profile_key] ?? agent.instructions}
+                      disabled={!canViewUsage || savingProfile !== null}
+                      onChange={(e) => setDrafts((old) => ({ ...old, [agent.profile_key]: e.target.value }))} />
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" disabled={!canViewUsage || savingProfile !== null || !drafts[agent.profile_key]?.trim() || drafts[agent.profile_key]?.trim() === agent.instructions}
+                        onClick={() => void saveProfile(agent)}>{savingProfile === agent.profile_key ? 'A guardar…' : `Guardar ${agent.display_name}`}</Button>
+                      <Button type="button" variant="outline" onClick={() => { setProfile(agent.profile_key); setTab('playground'); }}>Testar agente</Button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
             <AiConfig />
           </TabsContent>
 
