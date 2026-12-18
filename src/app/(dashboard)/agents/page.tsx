@@ -25,6 +25,36 @@ interface KiesseAgentProfile {
   mode: 'test';
 }
 
+function PartnerConnectionTest() {
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  async function run() {
+    if (busy) return;
+    setBusy(true);
+    setStatus(null);
+    try {
+      const response = await fetch('/api/ai/kiesse-profiles', { method: 'POST', cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error('diagnostic unavailable');
+      setStatus(data.state === 'connected'
+        ? 'API ligada (só leitura). Sessão do piloto: ' + (data.authenticated === true ? 'activa.' : 'não autenticada.')
+        : data.state === 'disabled' ? 'API desactivada no servidor.'
+        : data.state === 'not_allowed' ? 'Canal ou conta não autorizados.'
+        : 'API indisponível ou autenticação necessária.');
+    } catch {
+      setStatus('Não foi possível verificar a ligação.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="space-y-2 rounded-lg border border-border p-3" aria-label="Diagnóstico do piloto">
+    <h4 className="text-sm font-semibold">Ligação operacional — piloto</h4>
+    <p className="text-xs text-muted-foreground">Verifica a API e a sessão do parceiro autorizado no servidor. Não envia WhatsApp, não consulta reservas e não activa o agente.</p>
+    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run()}>{busy ? 'A verificar…' : 'Testar ligação ao piloto'}</Button>
+    {status && <p role="status" className="text-sm text-foreground">{status}</p>}
+  </section>;
+}
+
 export default function AgentsPage() {
   const t = useTranslations('Agents');
   const { accountRole, accountId } = useAuth();
@@ -111,7 +141,7 @@ export default function AgentsPage() {
 
       {visibleProfiles.length > 0 && <section className="mt-6" aria-label="Perfis Kiesse">
         <h2 className="text-lg font-semibold text-foreground">Kiesse — agentes da conta</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Cada agente tem instruções próprias. Ambos usam a chave e o modelo da conta. As ligações ao WhatsApp e aos dados de negócio continuam desactivadas nesta fase.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Cada agente tem instruções próprias. Ambos usam a chave e o modelo da conta. O WhatsApp continua desactivado no CRM. A ligação operacional pode ser verificada separadamente.</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {visibleProfiles.map((agent) => {
             const id = agent.profile_key;
@@ -167,6 +197,7 @@ export default function AgentsPage() {
                       value={drafts[agent.profile_key] ?? agent.instructions}
                       disabled={!canViewUsage || savingProfile !== null}
                       onChange={(e) => setDrafts((old) => ({ ...old, [agent.profile_key]: e.target.value }))} />
+                    {agent.profile_key === 'parceiros' && canViewUsage && <PartnerConnectionTest key={accountId ?? 'no-account'} />}
                     <div className="flex flex-wrap gap-2">
                       <Button type="button" disabled={!canViewUsage || savingProfile !== null || !drafts[agent.profile_key]?.trim() || drafts[agent.profile_key]?.trim() === agent.instructions}
                         onClick={() => void saveProfile(agent)}>{savingProfile === agent.profile_key ? 'A guardar…' : `Guardar ${agent.display_name}`}</Button>
