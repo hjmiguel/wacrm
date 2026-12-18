@@ -28,30 +28,78 @@ interface KiesseAgentProfile {
 function PartnerConnectionTest() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
-  async function run() {
+  const [authenticated, setAuthenticated] = useState(false);
+  const [lines, setLines] = useState<string[]>([]);
+  const [selected, setSelected] = useState('');
+  const [question, setQuestion] = useState('');
+  useEffect(() => {
+    if (!authenticated) return;
+    const timer = window.setTimeout(() => {
+      setAuthenticated(false);
+      setLines([]);
+      setStatus('Verifique novamente a sessão do piloto.');
+    }, 60_000);
+    return () => window.clearTimeout(timer);
+  }, [authenticated, selected]);
+  async function run(query = 'status', label = '', message?: string) {
     if (busy) return;
     setBusy(true);
     setStatus(null);
+    setAuthenticated(false);
+    setLines([]);
+    setSelected(label);
     try {
-      const response = await fetch('/api/ai/kiesse-profiles', { method: 'POST', cache: 'no-store' });
+      const response = await fetch('/api/ai/kiesse-profiles', {
+        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(message ? { message } : { query }),
+      });
       const data = await response.json();
-      if (!response.ok) throw new Error('diagnostic unavailable');
+      if (!response.ok) { setStatus(data.error || 'Não foi possível consultar. Aguarde um minuto.'); return; }
+      const active = ['connected', 'unsupported', 'ai_unavailable'].includes(data.state) && data.authenticated === true;
+      setAuthenticated(active);
       setStatus(data.state === 'connected'
-        ? 'API ligada (só leitura). Sessão do piloto: ' + (data.authenticated === true ? 'activa.' : 'não autenticada.')
+        ? 'API ligada (só leitura). Sessão do piloto: ' + (active ? 'activa.' : 'não autenticada.')
+        : data.state === 'authentication_required' ? 'Sessão não autenticada ou expirada. Confirme a identidade pelo WhatsApp Parceiros.'
+        : data.state === 'unsupported' ? 'Neste teste posso consultar reservas, anúncios e receitas do mês. Não posso alterar dados.'
+        : data.state === 'ai_unavailable' ? 'Motor de IA indisponível. Use os botões de consulta.'
         : data.state === 'disabled' ? 'API desactivada no servidor.'
         : data.state === 'not_allowed' ? 'Canal ou conta não autorizados.'
-        : 'API indisponível ou autenticação necessária.');
+        : 'Consulta indisponível.');
+      if (active && Array.isArray(data.lines) && data.lines.every((line: unknown) => typeof line === 'string')) setLines(data.lines);
     } catch {
-      setStatus('Não foi possível verificar a ligação.');
+      setStatus('Não foi possível consultar. Aguarde um minuto e tente novamente.');
     } finally {
       setBusy(false);
     }
   }
-  return <section className="space-y-2 rounded-lg border border-border p-3" aria-label="Diagnóstico do piloto">
+  const queries = [
+    ['pendentes', 'Reservas pendentes'], ['confirmadas', 'Reservas confirmadas'],
+    ['recentes', 'Reservas recentes'], ['anuncios', 'Meus anúncios'], ['receitas', 'Receitas do mês'],
+  ];
+  return <section className="space-y-3 rounded-lg border border-border p-3" aria-label="Diagnóstico do piloto">
     <h4 className="text-sm font-semibold">Ligação operacional — piloto</h4>
-    <p className="text-xs text-muted-foreground">Verifica a API e a sessão do parceiro autorizado no servidor. Não envia WhatsApp, não consulta reservas e não activa o agente.</p>
+    <p className="text-xs text-muted-foreground">Consultas reais da conta piloto, só leitura. A IA selecciona a ferramenta, sem receber os dados devolvidos. Não envia WhatsApp nem altera reservas.</p>
     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run()}>{busy ? 'A verificar…' : 'Testar ligação ao piloto'}</Button>
     {status && <p role="status" className="text-sm text-foreground">{status}</p>}
+    <div className="flex flex-wrap gap-2">
+      {queries.map(([query, label]) => <Button key={query} type="button" variant="outline" size="sm" disabled={busy || !authenticated} onClick={() => void run(query, label)}>{label}</Button>)}
+    </div>
+    <div className="space-y-2 border-t border-border pt-3">
+      <Label htmlFor="kiesse-pilot-question">Perguntar à Kiesse Parceiros</Label>
+      <Textarea id="kiesse-pilot-question" rows={2} maxLength={400} value={question}
+        onChange={(e) => setQuestion(e.target.value)} disabled={busy || !authenticated}
+        placeholder="Ex.: Quais são as minhas reservas pendentes?" />
+      <p className="text-xs text-muted-foreground">Não introduza códigos, contactos ou credenciais. A pergunta é enviada ao motor de IA configurado para identificar a consulta.</p>
+      <Button type="button" size="sm" disabled={busy || !authenticated || !question.trim()} onClick={() => { const message = question.trim(); setQuestion(''); void run('status', 'Resposta operacional', message); }}>Consultar com IA</Button>
+    </div>
+    {!authenticated && <p className="text-xs text-muted-foreground">Confirme a identidade no WhatsApp +244 931 795 050 e teste a ligação para desbloquear as consultas.</p>}
+    {lines.length > 0 && <div className="space-y-2 rounded-md bg-muted/40 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h5 className="text-sm font-semibold">{selected}</h5>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setLines([])}>Limpar</Button>
+      </div>
+      {lines.map((line, index) => <div key={index} className="whitespace-pre-wrap break-words rounded border border-border bg-background p-2 text-sm">{line}</div>)}
+    </div>}
   </section>;
 }
 
@@ -180,7 +228,9 @@ export default function AgentsPage() {
             )}
           </TabsList>
 
-          <TabsContent value="playground" className="mt-4">
+          <TabsContent value="playground" className="mt-4 space-y-4">
+            {activeProfile === 'parceiros' && canViewUsage && <PartnerConnectionTest key={accountId ?? 'no-account'} />}
+            {activeProfile === 'parceiros' && <p className="text-xs text-muted-foreground">A conversa abaixo é exclusivamente de simulação; use a ligação operacional acima para dados reais do piloto.</p>}
             <AiPlayground key={`${accountId ?? 'no-account'}:${activeProfile ?? 'general'}`} profile={activeProfile} onGoToSetup={() => setTab('setup')} />
           </TabsContent>
 
