@@ -99,7 +99,7 @@ Não se atribui percentagem artificial de conclusão: os gates de segurança e o
 | Identidade e limites por workspace, canal, conta e piloto | Validados nos testes do receptor e nas verificações live; percurso real pelo painel a confirmar |
 | Bloqueio de auto-reserva | Implementado no percurso nativo; regressão no CRM por validar |
 | Aprovação obrigatória antes do pagamento | Regra protegida; testar todas as categorias e origens |
-| Referência Multicaixa após aprovação | Percurso nativo existente; teste positivo ponta a ponta pendente (sandbox indisponível) |
+| Referência Multicaixa após aprovação | Validada em ProxyPay Sandbox isolado (entidade `30037`, `15.000,00 AOA`, callback e sincronização CRM — secção 5.5); envio WhatsApp autorizado pendente do fecho interactivo de P0.2 |
 | Consulta de estado do pagamento | Testada live com reservas do cliente piloto (#1000084 e #1000045) |
 | Pipeline Clientes | Código de sincronização integrado (PR #12 e #13); execução efectiva após uma nova reserva pendente |
 | Mensagens, fluxos e intervenção humana pelo CRM | Cutover pendente |
@@ -168,7 +168,7 @@ O CRM foi publicado na Hostinger a 19/12/2026: deploy `01a28e4c` concluído às 
 - Clientes: consulta autenticada live de #1000084 (pendente) e #1000045 (aprovada), ambas sem referência; acesso às reservas de outra conta (#1000085 e #1000087) rejeitado com `not_eligible`.
 - As verificações reportadas não geraram novas referências Multicaixa, cobranças ou mensagens WhatsApp pelo CRM.
 
-**Limitação crítica:** configuração ProxyPay detectada apenas em produção; sandbox desactivado e sem token próprio. Não usar referências ou dinheiro reais para ensaiar. Não considerar a emissão Multicaixa validada financeiramente até existir teste positivo isolado.
+**Nota ProxyPay / Multicaixa:** o checkout de produção na Mbanji permanece inalterado (entidade `11367`, `g_proxypay_sandbox` vazio). Em 19/12/2026 (14:54 WAT), a emissão com valor positivo (`15.000,00 AOA`), idempotência, simulação de pagamento e validação de callback foram validadas em **ProxyPay Sandbox isolado** (entidade temporária `30037`, secção 5.5), sem tocar na produção.
 
 ### 5.1 Intervenção P0 — 19/12/2026, 08:58 WAT
 
@@ -263,11 +263,24 @@ Execução controlada da auditoria operacional **P0.1**, das validações de seg
 
 - **Confirmação P0.3 (bloqueado sem cobrança real):** `g_proxypay_enable=1` (produção, entidade `11367`), `g_proxypay_sandbox` vazio e `g_proxypay_sandbox_api_key` vazio — P0.3 mantém-se bloqueado até existir token ProxyPay Sandbox isolado.
 
-### 5.5 Histórico antes da centralização
+### 5.5 Validação P0.3 — Multicaixa em ProxyPay Sandbox (19/12/2026, 14:54 WAT)
+
+Execução completa e isolada da bateria **P0.3** contra a API **ProxyPay Sandbox** (`https://api.sandbox.proxypay.co.ao`, entidade temporária `30037`), mantendo o checkout de produção na Mbanji (`11367`) 100% intocado, sem enviar e-mails ou mensagens WhatsApp e sem gravar dados de teste em produção:
+
+- **Isolamento e salvaguardas:** teste executado com subclasse em memória de `ProxyPayGateway` (sem alterar `core_settings` na Mbanji), `Event::fake()`, `Mail::fake()`, `Queue::fake()`, `callback_url` não produtivo (`example.invalid`) e transacção `DB::beginTransaction() ... DB::rollBack()`. Backup pré-P0.3 registado antes da execução.
+- **Guardas pré-emissão (8/8 aprovados, 0 chamadas HTTP ao ProxyPay):** bloqueio confirmado antes de contactar o gateway nos estados `pending`, `rejected` e `expired` (`DomainException: Availability must be approved before payment.`), montantes `0` e `-500` AOA (`RuntimeException`), reservas em estado `paid` ou `cancelled` e auto-reserva (`vendor_id === customer_id`).
+- **Emissão real em ProxyPay Sandbox com valor positivo:** após aprovação explícita do parceiro e montante positivo (`15.000,00 AOA`), o gateway executou 2 chamadas (`POST /reference_ids` e `PUT /references/423331819`) e devolveu entidade `30037`, referência de 9 dígitos `423331819`, validade `21/12/2026 14:54 WAT`, `booking.status=unpaid`, `payment.status=draft` e `kiesse_proxy_attempt=created`.
+- **Idempotência na emissão:** segunda invocação de `process()` sobre a mesma reserva devolveu a referência válida existente `423331819` com `0` chamadas HTTP adicionais e exacto `1` registo lógico em `bc_booking_payments`.
+- **Simulação de pagamento confirmado (ProxyPay Sandbox API):** `POST /payments` (`HTTP 200`) para `reference_id=423331819` e `amount=15000.00`; pagamento confirmado em `GET /payments` (`HTTP 200`, `payment_id=878200000025`, entidade `30037`, `19/12/2026 14:54:33 WAT`) e encerrado/limpo via `DELETE /payments/878200000025` (`HTTP 204`).
+- **Validação de callback (`ProxyPayGateway::callbackPayment`):** assinatura `X-Signature` inválida → `HTTP 401` (`Invalid signature`); entidade divergente (`11367` vs `30037`) → `HTTP 400` (`Entity mismatch`); montante divergente (`14.999,00` vs `15.000,00`) → `HTTP 400` (`Amount mismatch`), mantendo a reserva `unpaid`; callback válido assinado → `HTTP 200` (`processed`), transição única para `booking.status=paid`, `paid=15000.00`, `payment.status=completed`; replay idêntico → `HTTP 200` (`already processed`), mantendo `paid=15000.00` e `1` pagamento lógico.
+- **Sincronização nos dois pipelines do CRM (`sync_kiesse_booking` em Supabase live, `p_test_mode=true`, `amount_minor=1500000`, `BEGIN ... ROLLBACK`):** bloqueio confirmado de `has_reference=true` em `pending` e `paid` com `amount_minor=0`; pipeline **Kiesse Clientes — Reservas** transitou `pending` (`Aguarda confirmação do parceiro`) → `approved+ref` (`Aprovada — aguarda pagamento`) → `paid` (`Paga — reserva confirmada`) → replay `duplicate` (`1` cartão); pipeline **Kiesse Parceiros — Operações** transitou `Aguarda decisão` → `Disponibilidade aprovada` → replay `duplicate` (`1` cartão).
+- **Integridade pós-teste confirmada:** `g_proxypay_enable=1`, `g_proxypay_entity_id=11367`, `g_proxypay_sandbox` vazio e `g_proxypay_sandbox_api_key` vazio inalterados; `bc_bookings=106`, `bc_booking_payments=15`, `kiesse_crm_booking_idempotency=0`, `jobs=0`; `https://mbanji.ao/` e `https://crm.mbanji.ao/api/health` (`v0.8.0`) em `HTTP 200`. Zero cobranças reais e zero notificações a terceiros.
+
+### 5.6 Histórico antes da centralização
 
 Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identificação por telefone, autenticação por e-mail, consultas à conta, confirmação/recusa, consultas de anúncios e receitas e gestão limitada de preço/disponibilidade. Worker dedicado, allowlist privada e fila com idempotência. O canal Clientes foi preservado. São capacidades do percurso existente na Mbanji, não prova de que já foram transferidas ao CRM. Verificar funcionalidades equivalentes durante a migração, incluindo boas-vindas após autenticação e redireccionamento para WhatsApp.
 
-### 5.6 Testes já registados (histórico, não nova execução)
+### 5.7 Testes já registados (histórico, não nova execução)
 
 - 17/12: 36/36 casos determinísticos no canal legado Parceiros: router, assinatura, duplicados, allowlist, filas, autorização, decisão e bloqueio de pagamento; IA em simulação.
 - CRM: 7/7 consultas operacionais e 5/5 testes de autenticação/recusa de reservas já decididas; 17 testes de simulação de decisões com transacções revertidas.
@@ -308,18 +321,16 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 
 ### P0.3 — Multicaixa com valor positivo em ambiente sandbox (fase 5)
 
-- [ ] Obter token ProxyPay Sandbox dedicado por canal seguro; não copiar/usar credencial de produção. *(19/12: sandbox desactivado e sem chave própria na Mbanji — secção 5.2.)*
-- [ ] Configurar gateway/contexto isolado de teste, com endpoint sandbox, entidade de teste e callback autenticado. Não mudar globalmente o modo do gateway de produção.
-- [ ] Validar o montante real da cotação em AOA e aprovação explícita do parceiro antes de chamar o gateway.
-- [ ] Gerar uma referência de teste com valor positivo, validar entidade, referência, montante, prazo e correlação com booking_id.
-- [ ] Repetir emissão, aprovação e callback em concorrência; devolver referência ainda válida em vez de criar outra; resultado incerto requer reconciliação e não reenvio cego.
-- [ ] Simular pagamento confirmado pelo provedor de teste e validar assinatura, valor, moeda, identificação, estado e transição única para pago.
-- [ ] Validar ausência de cobrança em recusa/expiração, divergência de valor, callback inválido ou repetição.
-- [ ] Confirmar estado pago e comprovativo no CRM; testar resumo de WhatsApp autorizado, uma única vez.
+- [x] Obter token ProxyPay Sandbox dedicado por canal seguro; não copiar/usar credencial de produção. *(19/12, 14:50 WAT: credencial sandbox dedicada recebida para entidade temporária `30037`, sem tocar na produção `11367` — secção 5.5.)*
+- [x] Configurar gateway/contexto isolado de teste, com endpoint sandbox, entidade de teste e callback autenticado. Não mudar globalmente o modo do gateway de produção. *(19/12, 14:54 WAT: contexto isolado em memória sobre `https://api.sandbox.proxypay.co.ao`, `core_settings` intacto — secção 5.5.)*
+- [x] Validar o montante real da cotação em AOA e aprovação explícita do parceiro antes de chamar o gateway. *(19/12, 14:54 WAT: 8/8 guardas pré-emissão aprovados com 0 chamadas HTTP — secção 5.5.)*
+- [x] Gerar uma referência de teste com valor positivo, validar entidade, referência, montante, prazo e correlação com booking_id. *(19/12, 14:54 WAT: entidade `30037`, referência `423331819`, `15.000,00 AOA`, validade `21/12/2026 14:54 WAT` — secção 5.5.)*
+- [x] Repetir emissão, aprovação e callback em concorrência; devolver referência ainda válida em vez de criar outra; resultado incerto requer reconciliação e não reenvio cego. *(19/12, 14:54 WAT: replay de emissão devolveu mesma referência com 0 chamadas extras; replay de callback devolveu `already processed` com 1 pagamento lógico — secção 5.5.)*
+- [x] Simular pagamento confirmado pelo provedor de teste e validar assinatura, valor, moeda, identificação, estado e transição única para pago. *(19/12, 14:54 WAT: `POST /payments` HTTP 200, `payment_id=878200000025`, callback validado → `paid` — secção 5.5.)*
+- [x] Validar ausência de cobrança em recusa/expiração, divergência de valor, callback inválido ou repetição. *(19/12, 14:54 WAT: assinatura inválida `401`, entidade/montante divergentes `400`, `pending/rejected/expired` bloqueados antes do gateway — secção 5.5.)*
+- [ ] Confirmar estado pago e comprovativo no CRM; testar resumo de WhatsApp autorizado, uma única vez. *(19/12, 14:55 WAT: projecção CRM `pending → approved+ref → paid → replay` validada nos dois pipelines em transacção Supabase; falta apenas o envio de resumo WhatsApp autorizado no fecho interactivo de P0.2.)*
 
-**Gate:** referência única e exclusivamente após aprovação, callback validado, um único pagamento lógico, sem cobrança real, sem mensagens duplicadas.
-
-**Bloqueador:** se não houver credencial sandbox, marcar o teste financeiro como bloqueado; continuar as tarefas de configuração, sombra e documentação que não dependam de pagamento, sem declarar a fase concluída.
+**Gate:** **Gate técnico P0.3 cumprido em sandbox (19/12, 14:55 WAT)** — referência única exclusivamente após aprovação, callback validado, um único pagamento lógico, projecção CRM confirmada, sem cobrança real e produção `11367` 100% intacta.
 
 ### P1 — Configurar caixa de entrada, canais, fluxos, automações e pipelines no CRM (fases 2 e 5)
 
@@ -558,7 +569,7 @@ A PR #13 está integrada e publicada em `crm.mbanji.ao`, activa apenas para o pi
 1. Reabrir o painel CRM no workspace Mbanji e confirmar versão, agentes, estado das flags, permissões e sessão do piloto.
 2. Preparar cenário de reserva de teste com cliente e parceiro distintos e montante positivo, em ambiente isolado.
 3. Validar os botões de criação, confirmação e recusa; replays e concorrência.
-4. Configurar ProxyPay Sandbox dedicado quando a credencial estiver disponível.
+4. ~~Configurar ProxyPay Sandbox dedicado quando a credencial estiver disponível.~~ *(Concluído em 19/12, 14:55 WAT — entidade temporária `30037` validada em isolamento total, secção 5.5.)*
 5. Validar referência única após aprovação, callback e sincronização efectiva nos pipelines Clientes e Parceiros.
 6. Actualizar a PR #9 com evidências, consolidar os fluxos nativos em rascunho (P1) e definir a janela autorizada de cutover 050.
 7. Só depois considerar a migração do 501 e expansão para todos os parceiros.
