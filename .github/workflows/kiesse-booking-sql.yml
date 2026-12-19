@@ -1,0 +1,87 @@
+name: Kiesse booking sync SQL
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/075_kiesse_booking_sync.sql'
+      - 'supabase/migrations/076_guard_kiesse_booking_projection.sql'
+      - '.github/workflows/kiesse-booking-sql.yml'
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: test_crm
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: test-only
+      PGDATABASE: test_crm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build minimal isolated fixture
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon; create role authenticated; create role service_role;
+          create table accounts(id uuid primary key, owner_user_id uuid not null);
+          create table kiesse_mirror_accounts(account_id uuid, enabled boolean, channel_label text);
+          create table whatsapp_config(account_id uuid);
+          create table pipelines(id uuid primary key default gen_random_uuid(), account_id uuid, name text);
+          create table pipeline_stages(id uuid primary key default gen_random_uuid(), pipeline_id uuid, name text);
+          create table contacts(id uuid primary key default gen_random_uuid(), account_id uuid, user_id uuid, phone text,
+            phone_normalized text generated always as (substring(phone from 2)) stored);
+          create unique index on contacts(account_id,phone_normalized) where phone_normalized <> '';
+          create table deals(id uuid primary key default gen_random_uuid(), account_id uuid, user_id uuid, pipeline_id uuid,
+            stage_id uuid, contact_id uuid, title text, value numeric, currency text, status text, notes text);
+          insert into accounts values ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002');
+          insert into kiesse_mirror_accounts values
+            ('00000000-0000-4000-8000-000000000001',true,'Clientes 501'),
+            ('00000000-0000-4000-8000-000000000001',true,'Parceiros 050');
+          insert into pipelines(account_id,name) values
+            ('00000000-0000-4000-8000-000000000001','Kiesse Clientes — Reservas'),
+            ('00000000-0000-4000-8000-000000000001','Kiesse Parceiros — Operações');
+          insert into pipeline_stages(pipeline_id,name) select id,unnest(array[
+            'Aguarda confirmação do parceiro','Aprovada — aguarda pagamento','Paga — reserva confirmada','Recusada ou expirada'])
+            from pipelines where name='Kiesse Clientes — Reservas';
+          insert into pipeline_stages(pipeline_id,name) select id,unnest(array[
+            'Aguarda decisão','Disponibilidade aprovada','Disponibilidade recusada'])
+            from pipelines where name='Kiesse Parceiros — Operações';
+          SQL
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/075_kiesse_booking_sync.sql
+      - name: Concurrent duplicate event and transitions
+        run: |
+          set -euo pipefail
+          Q="select sync_kiesse_booking('00000000-0000-4000-8000-000000000001',900000001,'clientes',true,1,repeat('a',64),'+244900000001','pending','unpaid',100000,false)->>'state'"
+          psql -v ON_ERROR_STOP=1 -Atc "$Q" > /tmp/kiesse-1 & P1=$!
+          psql -v ON_ERROR_STOP=1 -Atc "$Q" > /tmp/kiesse-2 & P2=$!
+          wait "$P1"; wait "$P2"
+          test "$(sort /tmp/kiesse-1 /tmp/kiesse-2 | tr '\n' ' ')" = 'duplicate synced '
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare a uuid := '00000000-0000-4000-8000-000000000001'; r jsonb;
+          begin
+            if (select count(*) from deals) <> 1 then raise exception 'duplicate deal'; end if;
+            r:=sync_kiesse_booking(a,900000001,'clientes',true,2,repeat('b',64),'+244900000001','approved','unpaid',100000,true);
+            if r->>'state'<>'synced' then raise exception 'approval failed'; end if;
+            r:=sync_kiesse_booking(a,900000001,'clientes',true,1,repeat('a',64),'+244900000001','pending','unpaid',100000,false);
+            if r->>'state'<>'stale' then raise exception 'out of order'; end if;
+            r:=sync_kiesse_booking(a,900000001,'clientes',true,2,repeat('c',64),'+244900000001','approved','unpaid',100000,true);
+            if r->>'state'<>'conflict' then raise exception 'version collision'; end if;
+            if not exists(select 1 from deals d join pipeline_stages s on s.id=d.stage_id where s.name='Aprovada — aguarda pagamento') then raise exception 'incorrect stage'; end if;
+            if (select count(*) from deals)<>1 then raise exception 'duplicate deal'; end if;
+            begin
+              perform sync_kiesse_booking(a,900000001,'clientes',true,3,repeat('d',64),'+244900000001','pending','unpaid',100000,true);
+              raise exception 'invalid reference accepted' using errcode='P1234';
+            exception when raise_exception then null; end;
+            r:=sync_kiesse_booking(a,900000001,'parceiros',true,1,repeat('e',64),'+244900000001','approved','unpaid',100000,true);
+            if r->>'state'<>'synced' or (select count(*) from deals)<>2 then raise exception 'role isolation failed'; end if;
+            if exists(select 1 from deals where currency<>'AOA' or value<>0) then raise exception 'test value polluted production metrics'; end if;
+            if has_function_privilege('authenticated','public.sync_kiesse_booking(uuid,bigint,text,boolean,bigint,text,text,text,text,bigint,boolean)','execute') then raise exception 'insecure grants'; end if;
+          end $$;
+          SQL
