@@ -13,6 +13,7 @@ type Operation =
   | "partner.auth_status"
   | "partner.bookings.list"
   | "partner.bookings.get"
+  | "partner.bookings.decision_preview"
   | "partner.properties.list"
   | "partner.earnings";
 
@@ -21,6 +22,7 @@ const OPERATIONS = new Set<Operation>([
   "partner.auth_status",
   "partner.bookings.list",
   "partner.bookings.get",
+  "partner.bookings.decision_preview",
   "partner.properties.list",
   "partner.earnings",
 ]);
