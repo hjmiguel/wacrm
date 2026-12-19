@@ -1,46 +1,176 @@
-# Kiesse — Plano director e ponto de situação da integração CRM
+# Mbanji — Kiesse CRM: plano director consolidado, ponto de situação e plano de execução restante
 
-**Actualização:** 19/12/2026, 13:40 (WAT) · **Empresa:** Mbanji · **Âmbito:** CRM, WhatsApp, agentes IA e plataforma de reservas.
+**Data de referência:** 19/12/2026 (hora de Luanda, WAT) — versão consolidada que incorpora as evidências verificadas da publicação em piloto da PR #13 (deploy às 13:35:40 WAT e verificações live das 13:36–13:39 WAT) e o plano de execução restante proposto  
+**Empresa:** Mbanji  
+**Sistemas:** crm.mbanji.ao, mbanji.ao, WhatsApp Business API (Meta), ProxyPay/Multicaixa  
+**Repositório CRM:** https://github.com/hjmiguel/wacrm  
+**Documento de referência:** Plano director de centralização da Kiesse no CRM ([PR #9](https://github.com/hjmiguel/wacrm/pull/9)).  
+**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir.
 
-## 1. Objectivo e arquitectura de destino
+> Este documento distingue código integrado, publicação, activação e validação operacional. Consolida o plano director mantido na PR #9, com as evidências técnicas verificadas em 19/12/2026, e o plano de execução restante revisto na mesma data. Esta revisão é apenas documental: não constitui uma nova auditoria aos servidores nem uma nova execução dos testes reportados, e não autoriza uma mudança de emissor ou uma cobrança real.
 
-O WhatsApp é o meio primário de interacção. O CRM deve concentrar conversas, agentes IA, encaminhamento, autenticação, histórico, fluxos, automações, disparos, pipelines, atendimento humano e auditoria. A plataforma Mbanji continua a ser a fonte de verdade para inventário, parceiros, reservas e pagamentos. Configurar no painel do CRM sempre que suportado; recorrer a código apenas quando faltar capacidade nativa. A configuração pertence ao espaço de trabalho da Mbanji, não isoladamente a um utilizador; respeitar permissões dos membros.
+---
+
+## 1. Resumo executivo
+
+A Mbanji pretende utilizar o WhatsApp como primeiro meio de interacção com clientes e parceiros, o CRM como centro de atendimento, automação e gestão e a plataforma Mbanji como fonte de verdade para os dados e operações comerciais.
+
+Os dois agentes Kiesse têm perfis independentes no CRM. O catálogo real, as consultas a reservas e as decisões do parceiro já têm integração operacional em piloto. A publicação da Kiesse Clientes (PR #13, integrada em `main` e publicada em `crm.mbanji.ao` a 19/12 às 13:35 WAT) acrescentou o receptor de criação de reservas na Mbanji, o registo persistente de idempotência e o painel de operação e consulta do pagamento, activados exclusivamente para o número piloto autorizado.
+
+A aprovação e a recusa foram testadas directamente pela API de decisão com reservas internas de valor zero, sem efeitos financeiros, e a sincronização do pipeline Parceiros está validada com três reservas internas. A sincronização efectiva do pipeline Clientes após uma nova reserva permanece por validar, tal como os botões do painel do CRM. Falta ainda exercitar os botões do painel, criar uma reserva elegível com montante positivo em ambiente controlado, validar a referência Multicaixa em sandbox e concluir a transferência exclusiva da gestão dos dois canais para o CRM.
+
+**Decisão operacional:** manter os canais nativos existentes durante o desenvolvimento, com o CRM em espelhamento e os comandos de negócio limitados ao piloto. Não activar um segundo emissor, nem executar pagamentos de produção para testar.
+
+## 2. Arquitectura actual e arquitectura de destino
+
+### 2.1 Estado actual de transição
 
 ```mermaid
 flowchart TD
-  C["Kiesse Clientes — +244 976 098 501"] --> M["Meta · WhatsApp Business API"]
-  P["Kiesse Parceiros — +244 931 795 050"] --> M
-  M <--> CRM["crm.mbanji.ao · Caixa de entrada, router, IA, autenticação, fluxos e automações"]
-  CRM <-->|"API operacional autenticada e eventos"| B["mbanji.ao · Fonte de verdade"]
-  B --> R["Reservas · disponibilidade · parceiros"]
-  B --> F["Pagamentos · propriedades · preços"]
-  CRM --> H["Equipa humana · pipelines · auditoria"]
+  C["Kiesse Clientes · +244 976 098 501"] --> META["WhatsApp Business API · Meta"]
+  P["Kiesse Parceiros · +244 931 795 050"] --> META
+  META <--> M["mbanji.ao · receptor e emissor nativo"]
+  M <-->|"Espelhamento e eventos autenticados"| CRM["crm.mbanji.ao · agentes IA, histórico e pipelines"]
+  CRM -->|"APIs operacionais restritas ao piloto"| M
+  M --> B["Reservas · parceiros · preços · disponibilidade · pagamentos"]
 ```
 
-**Invariantes:** um único emissor por canal e tipo de evento; sem auto-resposta concorrente; sem pagamento antes da aprovação; nenhuma consulta de parceiros sem autorização e escopo da conta; não reservar anúncios próprios; não inventar referências. Moeda AOA (Kz). Preservar o atendimento existente até validar a transferência de responsabilidade.
+### 2.2 Estado final pretendido
 
-## 2. Estado real (evidências)
+```mermaid
+flowchart TD
+  C["Kiesse Clientes · +244 976 098 501"] <--> META["WhatsApp Business API · Meta"]
+  P["Kiesse Parceiros · +244 931 795 050"] <--> META
+  META <--> CRM["crm.mbanji.ao · emissor e receptor únicos"]
+  CRM <--> A["IA · Autenticação · Histórico · Operadores"]
+  CRM <--> F["Fluxos · Automações · Disparos · Pipelines"]
+  CRM <-->|"API operacional e eventos persistentes"| M["mbanji.ao · sistema de registo"]
+  M --> R["Reservas · Disponibilidade · Parceiros"]
+  M --> Q["Propriedades · Preços · Pagamentos"]
+  M <--> G["ProxyPay / Multicaixa"]
+```
+
+| Componente | Responsabilidade final |
+|---|---|
+| Meta | Transporte WhatsApp, templates, estados de entrega e webhooks. |
+| CRM | Caixa de entrada, identificação, encaminhamento por canal, agentes IA, resposta, fluxos, automações, disparos, pipelines, intervenção humana e auditoria. |
+| Mbanji | Autoridade de disponibilidade, preços, titularidade, reservas, aprovação do parceiro, pagamentos e regras comerciais. |
+| ProxyPay | Emissão de referência e confirmação financeira validada no backend. |
+
+**Princípios obrigatórios**
+
+- Configurar primeiro no painel CRM, no espaço de trabalho empresarial da Mbanji (conta de administração de referência da operação); desenvolver código apenas para as capacidades não suportadas nativamente. Respeitar as permissões dos membros do espaço de trabalho.
+- Um único emissor lógico por canal e por evento; a mudança de titularidade é sequencial e sem auto-resposta concorrente.
+- A informação e as permissões são isoladas por canal e utilizador. A IA não substitui as verificações do servidor.
+- Nenhuma consulta de parceiros sem autorização e escopo da conta.
+- Alojamentos, hotéis, tours e experiências requerem aprovação obrigatória do parceiro antes da emissão de referência ou início do pagamento.
+- Uma reserva pendente é um pedido de disponibilidade, não uma reserva garantida.
+- O número único da reserva é distinto da referência Multicaixa. Nunca inventar preços, disponibilidade, referências ou estados.
+- O parceiro não pode reservar o próprio anúncio. Pode reservar anúncios de terceiros, como cliente, no 501.
+- Os montantes são apresentados em AOA/Kz e a moeda padrão dos novos negócios é AOA.
+- Preservar o atendimento existente até validar a transferência de responsabilidade.
+- Não expor tokens, PIN, códigos de autenticação, números pessoais do piloto ou segredos em GitHub, documentação, prompts ou logs. Este repositório é público.
+
+## 3. Progresso de acordo com o plano director original
+
+| Fase | Estado | Resultados | Critério ainda por cumprir |
+|---|---|---|---|
+| 0 — Auditoria e baseline | Parcial | Inventário inicial, preflight, protecção e plano de reversão. | Inventário final dos emissores, WABAs, filas, regras de envio, tokens (apenas nomes), workspace, permissões, versões, logs, métricas de base e ensaio de recuperação (backup/restauro testado). |
+| 1 — API e eventos Mbanji | Parcial, publicada | API de consultas, decisões, receptor de reservas, comunicação assinada e sincronização de estados. | Finalizar contratos das restantes operações, outbox completa, reconciliação, concorrência, histórico de entrada/saída, templates, conexões e testes ponta a ponta. |
+| 2 — CRM em modo sombra | Em validação, publicada | Perfis independentes, multicanal, espelho, consultas, pipelines e pré-visualização segura. | Comparação de respostas sem envio com o legado, validação de mídia, templates, estados, autenticação/expiração, menu, handoff e segregação. |
+| 3 — Piloto Parceiros 050 | Operações publicadas no piloto; aprovação e recusa reais validadas pela API (19/12); cutover pendente | Consulta, identidade, confirmação e recusa pela API, sincronização de três reservas. | Exercitar botões do painel CRM e botões WhatsApp, referência após aprovação com valor positivo, autenticação e passagem exclusiva do emissor. |
+| 4 — Clientes 501 | Em curso; operações publicadas e activadas apenas no piloto (PR #10–#13 em `main`); cutover pendente | Catálogo real, API protegida, receptor Mbanji com idempotência, painel de reservas e consulta do pagamento. | Exercitar a criação pelo painel com sessão de administrador, sincronização efectiva do pipeline Clientes, sandbox, handoff, regressão e transferência controlada do emissor. |
+| 5 — Jornada web e notificações | Parcial | Regras comerciais de aprovação, número de reserva, sistema de notificações nativo e eventos de negócio. | Aprovação obrigatória no website e no WhatsApp para todas as categorias; testar toda a jornada, referência única, callback, cancelamento, disponibilidade, templates, fluxos e automações. |
+| 6 — Consolidação | Pendente | Documentação técnica inicial e vários testes registados. | Reconciliação de histórico, desactivação da emissão concorrente legada, recuperação de falhas, alertas, auditoria, acesso por funções, backup, versionamento do backend, formação e aceitação. |
+| 7 — Expansão Parceiros | Pendente | Piloto restrito. | Autorização explícita, abertura gradual da allowlist por pequenos lotes, validação de carga, observação, monitorização e suporte. |
+
+Não se atribui percentagem artificial de conclusão: os gates de segurança e operação determinam a conclusão de cada fase.
+
+## 4. Funcionalidades e ferramentas
+
+### 4.1 Kiesse Clientes (+244 976 098 501)
+
+| Funcionalidade | Situação |
+|---|---|
+| Perfil independente e motor IA partilhado autorizado | Configurado no CRM |
+| Pesquisa real de alojamentos, hotéis, tours e experiências | Integrada em modo de pré-visualização (PR #10 e #11) |
+| Painel de pedido de reserva, confirmação explícita e consulta de pagamento | Publicado em piloto (PR #13, merge `a1b12c77`); botões por exercitar com sessão de administrador |
+| Receptor de negócio na Mbanji e registo persistente de idempotência | Implementados e publicados; 13/13 testes isolados aprovados; verificações live de segurança aprovadas (secção 5.3) |
+| Identidade e limites por workspace, canal, conta e piloto | Validados nos testes do receptor e nas verificações live; percurso real pelo painel a confirmar |
+| Bloqueio de auto-reserva | Implementado no percurso nativo; regressão no CRM por validar |
+| Aprovação obrigatória antes do pagamento | Regra protegida; testar todas as categorias e origens |
+| Referência Multicaixa após aprovação | Percurso nativo existente; teste positivo ponta a ponta pendente (sandbox indisponível) |
+| Consulta de estado do pagamento | Testada live com reservas do cliente piloto (#1000084 e #1000045) |
+| Pipeline Clientes | Código de sincronização integrado (PR #12 e #13); execução efectiva após uma nova reserva pendente |
+| Mensagens, fluxos e intervenção humana pelo CRM | Cutover pendente |
+
+### 4.2 Kiesse Parceiros (+244 931 795 050)
+
+| Funcionalidade | Situação |
+|---|---|
+| Perfil independente no CRM | Configurado |
+| Identificação por telefone e autenticação por e-mail | Implementadas no percurso nativo, com correcção do erro 419 (CSRF) aplicada e validada a 19/12 |
+| Boas-vindas, menu e retorno ao WhatsApp após autenticação | Revalidar comportamento ponta a ponta durante a migração |
+| Consultas de reservas, anúncios e receitas | Integradas |
+| Aprovação e recusa com dupla confirmação | Testadas através da API (#1000085 aprovada, #1000087 recusada); confirmar botões do CRM e do WhatsApp |
+| Filtragem por conta e propriedade | Validada nos testes de autorização |
+| Preço e calendário | Capacidade existente no legado; integração operacional no CRM por consolidar |
+| Pipeline Parceiros | Sincronização testada com três reservas internas |
+| Canal gerido exclusivamente pelo CRM | Pendente |
+
+### 4.3 Módulos nativos do CRM
+
+| Módulo | Situação | Instrução |
+|---|---|---|
+| Agentes IA | Perfis configurados | Editar instruções por perfil e manter modo teste até ao cutover. |
+| Conexões WhatsApp | Multicanal em espelhamento | Associar números a contas/canais correctos; não introduzir valores de e-mail no campo WABA ID; não activar ligação directa concorrente. |
+| Caixa de entrada | Integração parcial | Verificar mensagens de entrada, saída, media, estados e separação por canal. |
+| Contactos, campos e tags | Disponíveis | Usar perfis verificados e etiquetas, nunca como substituto de autorização. |
+| Pipelines | Configurados | Sincronizar exclusivamente por evento autenticado e identificador de reserva. |
+| Moeda | AOA padrão | Preservar histórico sem converter negócios antigos indevidamente. |
+| Fluxos | Por consolidar | Construir no editor nativo, em rascunho. |
+| Automações | Por concluir | Activar progressivamente, após desactivar regra concorrente. |
+| Disparos | Por integrar | Usar apenas templates autorizados, consentimento e escopo validado. |
+| Templates | Por sincronizar | Verificar aprovação Meta; último estado conhecido de `kiesse_partner_new_booking`: PENDING em 17/12. |
+| Operadores | Por validar integralmente | Transferência interrompe respostas automáticas até devolução explícita. |
+
+## 5. Evidência técnica e última publicação
 
 A distinção entre código integrado, publicação e activação é essencial.
 
-| Entrega | Estado em 19/12 | Evidência |
+| PR | Entrega | Estado conhecido |
 |---|---|---|
-| Espelhamento nativo sem envio concorrente | Código integrado | [PR #1](https://github.com/hjmiguel/wacrm/pull/1), [documentação técnica](kiesse-native-mirror.md) |
-| Perfis independentes Kiesse Clientes e Parceiros | Publicados no painel, modo teste | [PR #3](https://github.com/hjmiguel/wacrm/pull/3), commit 1e05de48 |
-| Diagnóstico WhatsApp multicanal | Publicado | [PR #4](https://github.com/hjmiguel/wacrm/pull/4), a5aab904 |
-| API operacional de leitura | Publicada no CRM | [PR #5](https://github.com/hjmiguel/wacrm/pull/5), 2f503b63 |
-| Consultas do piloto | Publicadas | [PR #6](https://github.com/hjmiguel/wacrm/pull/6), e0953141 |
-| Simulação de aprovação/recusa | Publicada e testada | [PR #7](https://github.com/hjmiguel/wacrm/pull/7), f051f7ea |
-| Decisões efectivas com dupla confirmação | Publicada; aprovação e recusa reais executadas pela API de decisão com o parceiro piloto (19/12, 08:58 WAT) — ver secção 2.1 | [PR #8](https://github.com/hjmiguel/wacrm/pull/8), [58b830fb](https://github.com/hjmiguel/wacrm/commit/58b830fbbb734ba430bdadb5e55fc57d94637a75) |
-| Pré-visualização segura do catálogo na Kiesse Clientes | Integrada em `main` | [PR #10](https://github.com/hjmiguel/wacrm/pull/10), `a5339e36`; isolamento de auto-respostas em [PR #11](https://github.com/hjmiguel/wacrm/pull/11), `d0dee0ed` |
-| Webhook assinado de reservas e sincronização idempotente dos pipelines | Integrada em `main` | [PR #12](https://github.com/hjmiguel/wacrm/pull/12), `290505d1` (`sync_kiesse_booking` para `clientes` e `parceiros`) |
-| Kiesse Clientes piloto — receptor Mbanji com idempotência persistente, painel CRM e sync de pipeline | Integrada em `main` e publicada em `crm.mbanji.ao`; activada exclusivamente para o número piloto (ver secções 2.2 e 2.3) | [PR #13](https://github.com/hjmiguel/wacrm/pull/13), merge `a1b12c77`; deploy `crm.mbanji.ao` 19/12, 13:35 WAT |
-| Pipeline operacional integral CRM e envio em produção | Não concluído | Exige piloto real, reconciliação e transferência de responsabilidade |
-| Template novo pedido de reserva na Meta | Submetido; último estado conhecido PENDING em 17/12 | Revalidar estado antes de usar fora da janela de conversação |
+| [#1](https://github.com/hjmiguel/wacrm/pull/1) | Espelhamento nativo sem envio concorrente | Integrado ([documentação técnica](kiesse-native-mirror.md)) |
+| [#2](https://github.com/hjmiguel/wacrm/pull/2), [#3](https://github.com/hjmiguel/wacrm/pull/3) | Perfis independentes Kiesse Clientes e Parceiros | Integrados/publicados no painel, modo teste (PR #3, `1e05de48`) |
+| [#4](https://github.com/hjmiguel/wacrm/pull/4) | Diagnóstico WhatsApp multicanal | Integrado/publicado (`a5aab904`) |
+| [#5](https://github.com/hjmiguel/wacrm/pull/5) | API operacional de leitura | Integrado/publicado (`2f503b63`) |
+| [#6](https://github.com/hjmiguel/wacrm/pull/6) | Consultas operacionais do piloto | Integrado/publicado (`e0953141`) |
+| [#7](https://github.com/hjmiguel/wacrm/pull/7) | Simulação de aprovação/recusa | Integrado/publicado e testado (`f051f7ea`) |
+| [#8](https://github.com/hjmiguel/wacrm/pull/8) | Decisões efectivas com dupla confirmação | Integrado/publicado; aprovação e recusa reais executadas pela API de decisão com o parceiro piloto (19/12, 08:58 WAT) — ver secção 5.1 ([58b830fb](https://github.com/hjmiguel/wacrm/commit/58b830fbbb734ba430bdadb5e55fc57d94637a75)) |
+| [#9](https://github.com/hjmiguel/wacrm/pull/9) | Plano director e documentação | Rascunho aberto (ramo `docs/kiesse-plano-status-20261219`) |
+| [#10](https://github.com/hjmiguel/wacrm/pull/10), [#11](https://github.com/hjmiguel/wacrm/pull/11) | Pré-visualização segura do catálogo real na Kiesse Clientes e isolamento das auto-respostas | Integrados em `main` (`a5339e36`, `d0dee0ed`) |
+| [#12](https://github.com/hjmiguel/wacrm/pull/12) | Webhook assinado de reservas e sincronização idempotente dos pipelines | Integrado em `main`, merge `290505d1` (`sync_kiesse_booking` para `clientes` e `parceiros`); piloto Parceiros publicado/testado |
+| [#13](https://github.com/hjmiguel/wacrm/pull/13) | Kiesse Clientes piloto — receptor Mbanji com idempotência persistente, painel CRM e sync do pipeline Clientes | Integrada em `main` (commit do ramo `30242cd5`, merge [`a1b12c77`](https://github.com/hjmiguel/wacrm/commit/a1b12c774bca757e7998f8d9d47990e37c1a3b3e)) e publicada em `crm.mbanji.ao`; activada exclusivamente para o número piloto (secções 5.2 e 5.3) |
+| — | Pipeline operacional integral CRM e envio em produção | Não concluído; exige piloto real, reconciliação e transferência de responsabilidade |
+| — | Template `kiesse_partner_new_booking` na Meta | Submetido; último estado conhecido PENDING em 17/12; revalidar antes de usar fora da janela de conversação |
 
-**Verificação desta actualização:** hPanel de crm.mbanji.ao indica PR #8/commit 58b830fb como Completed / Current (19/12, 08:12:26, hora exibida pelo painel). O branch main contém o endpoint `src/app/api/ai/kiesse-decisions/route.ts` e a interface `src/app/(dashboard)/agents/page.tsx`. O painel dos agentes observado indica “Perfis de teste” e “WhatsApp desactivado” para ambos. O último teste conhecido do endpoint de escrita Mbanji devolveu 503 disabled com a funcionalidade protegida por flag; não se presumiu activação nesta revisão. Não se executaram reservas, cobranças ou mensagens reais para elaborar este relatório.
+O CRM foi publicado na Hostinger a 19/12/2026: deploy `01a28e4c` concluído às 13:35:40 WAT, a partir de `main` no commit `a1b12c77`, e a integração operacional Clientes foi activada apenas para o piloto (secção 5.3). À data desta consolidação, `main` no GitHub continua em `a1b12c77`. Registo anterior: o hPanel de crm.mbanji.ao indicava a PR #8 / commit `58b830fb` como Completed / Current (19/12, 08:12, hora exibida pelo painel) e o painel dos agentes observado indicava “Perfis de teste” e “WhatsApp desactivado” para ambos.
 
-### 2.1 Intervenção P0 — 19/12/2026 (WAT)
+### Evidências técnicas registadas
+
+- Backend Mbanji: `POST /api/kiesse/crm/business/client-booking`; tabela `kiesse_crm_booking_idempotency`; HMAC e allowlist separados.
+- CRM: `/api/ai/kiesse-client-bookings`; painel `KiesseClientBookingPanel`; biblioteca `src/lib/kiesse/client-booking.ts`.
+- Decisões Parceiros: `/api/ai/kiesse-decisions`; endpoint de decisão autenticado na Mbanji.
+- Sincronização: `/api/kiesse/bookings/sync`; RPC `sync_kiesse_booking`; migrations 075/076; unicidade por conta, reserva, papel e ambiente.
+- Testes: TypeScript sem erros, ESLint sem erros, Vitest 2079/2079 testes (186 ficheiros), build 60/60 páginas, 13/13 testes de segurança/idempotência do receptor Mbanji, verificações de saúde HTTP 200.
+- Reservas internas: #1000085 aprovada, #1000086 aprovada noutro percurso, #1000087 recusada; todas têm montante zero e cliente interno distinto do piloto. A repetição de decisões não mudou novamente os estados. O responsável exacto pela aprovação de #1000086 não foi determinado.
+- Pipeline Parceiros: três cartões sincronizados; replay devolveu `duplicate` sem criar novos registos. Produtor assinado do piloto com execução periódica e recibo de sincronização.
+- Clientes: consulta autenticada live de #1000084 (pendente) e #1000045 (aprovada), ambas sem referência; acesso às reservas de outra conta (#1000085 e #1000087) rejeitado com `not_eligible`.
+- As verificações reportadas não geraram novas referências Multicaixa, cobranças ou mensagens WhatsApp pelo CRM.
+
+**Limitação crítica:** configuração ProxyPay detectada apenas em produção; sandbox desactivado e sem token próprio. Não usar referências ou dinheiro reais para ensaiar. Não considerar a emissão Multicaixa validada financeiramente até existir teste positivo isolado.
+
+### 5.1 Intervenção P0 — 19/12/2026, 08:58 WAT
 
 - **CRM (PR #8, `58b830fb`):** publicada e validada em crm.mbanji.ao (hPanel: Completed / Current). As 24 variáveis de ambiente do CRM foram preservadas, incluindo a credencial de escrita exclusiva e o escopo restrito ao parceiro piloto. A API de escrita da Mbanji passou 8/8 validações de segurança (assinatura inválida 401, timestamp expirado 401, número fora do piloto 422, canal não autorizado 422, falta de dupla confirmação 422, repetição de pedido 409, sessão expirada bloqueada em `prepare` e em `execute`).
 - **Autenticação por e-mail do parceiro:** foi corrigido o erro HTTP 419 (CSRF) em `POST /whatsapp/partner/verify` na Mbanji, acrescentando esta rota às excepções de CSRF em `bootstrap/app.php` (cópia de segurança `bootstrap/app.php.bak-20261219`). Validação em produção sem cookie: a rota passou a responder HTTP 400 (pedido inválido tratado pela aplicação) em vez de 419; `GET /` manteve HTTP 200. O objectivo é permitir que o link de confirmação enviado por e-mail funcione nos navegadores internos dos telemóveis e redireccione para o WhatsApp. O link continua protegido por token de uso único, expiração e limite de tentativas.
@@ -60,26 +190,26 @@ A distinção entre código integrado, publicação e activação é essencial.
 | Pagamentos / referências Multicaixa | Nenhuma linha nova em `bc_booking_payments` (15 antes e depois); nenhum pagamento associado às reservas de teste; nenhuma referência gerada |
 | Filas e notificações | Fila `jobs` vazia antes e depois (o envio automático da referência só é agendado para reservas com origem WhatsApp e total > 0, o que não se aplica às reservas internas); nenhum metadado de notificação de pagamento nas reservas de teste; reservas sem e-mail nem telefone de cliente |
 | Auditoria | Uma entrada `Kiesse CRM partner decision` por decisão no log da Mbanji (08:58:40 aprovação, 08:58:41 recusa) |
-| Espelhamento CRM | `kiesse_crm_mirror_outbox`: 151/151 entregues, 0 falhas, 0 pendentes; as decisões não geraram eventos novos no outbox — a sincronização dos estados das reservas com o pipeline do CRM continua por validar |
+| Espelhamento CRM | `kiesse_crm_mirror_outbox`: 151/151 entregues, 0 falhas, 0 pendentes; as decisões não geraram eventos novos no outbox — a sincronização dos estados das reservas com o pipeline do CRM continuava por validar nesta intervenção (posteriormente testada para o pipeline Parceiros, PR #12) |
 | Disponibilidade | mbanji.ao HTTP 200; crm.mbanji.ao e `/api/health` HTTP 200 (`database: ok`) |
 
 **Limites desta validação:** os comandos foram enviados directamente à API de decisão da Mbanji com o mesmo contrato assinado usado pelo CRM (não através dos botões do painel); os botões do painel do CRM não foram exercitados nesta execução. As reservas internas têm total 0 Kz, pelo que a geração única da referência Multicaixa após aprovação real com valor não foi testada. A origem exacta da aprovação da #1000086 às 08:52:34 não foi determinada pelos registos disponíveis.
 
-### 2.2 Etapa 5 — Kiesse Clientes piloto (19/12/2026, 13:20 WAT)
+### 5.2 Etapa 5 — Kiesse Clientes piloto (19/12/2026, 13:20 WAT)
 
-- **Receptor operacional na Mbanji (`~/domains/mbanji.ao/bc-cms`):**
+- **Receptor operacional na Mbanji (aplicação bc-cms de mbanji.ao):**
   - Publicado endpoint `POST /api/kiesse/crm/business/client-booking` (`CrmBusinessClientBookingController`, `CrmClientBookingService`, `config/kiesse_crm_client_booking.php`), **desactivado por omissão** (`KIESSE_CRM_CLIENT_BOOKING_ENABLED=false`, verificado em produção com `HTTP 503 {"state":"disabled"}`). Cópia de segurança de `modules/Whatsapp/Routes/api.php` guardada em `api.php.bak-20261219`.
   - Criada tabela MySQL dedicada `kiesse_crm_booking_idempotency` (chaves únicas em `idempotency_key` e `request_id`) para garantir protecção persistente contra criação duplicada de reservas, mesmo em caso de repetição de bilhete ou reinício de cache.
   - Validação: `php -l` 4/4 ficheiros sem erros; `https://mbanji.ao/` em `HTTP 200`; **13/13** testes de segurança e idempotência aprovados em processo isolado (desactivado por omissão 503, HMAC inválido 401, timestamp expirado 401, número fora do piloto 422, canal errado 422, montantes `<= 0` 422, `execute` sem `confirmed: true` 422, repetição de `request_id` em cache e BD 409, oferta em rascunho bloqueada, replay idempotente por `idempotency_key` sem duplicação, isolamento de propriedade em `payment_status` e expiração de bilhete).
 - **CRM (`hjmiguel/wacrm`, PR #13 — ramo `kiesse/client-booking-pilot`, commit `30242cd5`):**
   - Extraída biblioteca testável `src/lib/kiesse/client-booking.ts` com validação estrita das acções `prepare`, `execute` e `payment_status`, sanitização sem exposição de referências antes da aprovação e sincronização idempotente automática do pipeline de clientes (`syncClientBookingPipeline` → RPC `sync_kiesse_booking` com `p_role = 'clientes'`, `p_test_mode = true`).
   - Criado painel operacional `KiesseClientBookingPanel` (`src/components/agents/kiesse-client-booking-panel.tsx`) montado em `src/app/(dashboard)/agents/page.tsx` no perfil **Kiesse Clientes** (Área de testes e Configuração), com preparação, dupla confirmação válida por 3 minutos, consulta de estado de aprovação/pagamento Multicaixa e estado do pipeline.
-  - Validação completa no ramo `kiesse/client-booking-pilot`: `npx tsc --noEmit` (0 erros), ESLint (0 erros), Vitest (**186/186** ficheiros, **2079/2079** testes, incluindo a nova suite `src/lib/kiesse/client-booking.test.ts`) e `next build` (**60/60** páginas compiladas com sucesso). PR #13 mantida sem merge em `main` até aprovação explícita.
+  - Validação completa no ramo `kiesse/client-booking-pilot`: `npx tsc --noEmit` (0 erros), ESLint (0 erros), Vitest (**186/186** ficheiros, **2079/2079** testes, incluindo a nova suite `src/lib/kiesse/client-booking.test.ts`) e `next build` (**60/60** páginas compiladas com sucesso). A PR #13 foi posteriormente integrada em `main` após aprovação (secção 5.3).
 - **Multicaixa / ProxyPay — estado real do ambiente sandbox:**
   - Inspeccionada a configuração `g_proxypay_*` na Mbanji: o gateway está ligado apenas em **produção** (`g_proxypay_sandbox` desactivado e `g_proxypay_sandbox_api_key` vazio). Por segurança, **nenhuma referência ou cobrança real foi executada**. O teste de emissão de referência Multicaixa com valor positivo em sandbox fica dependente da configuração de um token de API ProxyPay Sandbox num ambiente/contexto isolado, sem alterar o gateway de produção.
 - **Invariantes preservados:** canal de produção Kiesse Clientes (+244 976 098 501) intacto, zero mensagens WhatsApp enviadas pelo CRM e nenhuma reserva real ou pagamento alterado.
 
-### 2.3 Publicação em piloto — merge da PR #13 e deploy (19/12/2026, 13:35 WAT)
+### 5.3 Publicação em piloto — merge da PR #13 e deploy (19/12/2026, 13:35 WAT)
 
 - **Merge:** a [PR #13](https://github.com/hjmiguel/wacrm/pull/13) foi integrada em `main` no commit [`a1b12c77`](https://github.com/hjmiguel/wacrm/commit/a1b12c774bca757e7998f8d9d47990e37c1a3b3e), após aprovação.
 - **Configuração (apenas piloto):** adicionadas as variáveis `KIESSE_CRM_CLIENT_BOOKING_*` nos dois servidores (CRM: 6 variáveis, 30 → 36; Mbanji: 5 variáveis, 96 → 101), com `KIESSE_CRM_CLIENT_BOOKING_ENABLED=true` e allowlist restrita ao número piloto. Cópias de segurança `.env.bak-20261219-client-booking` guardadas em ambos. Na Mbanji foram executados `config:clear` e `route:clear`. Valores secretos e número do piloto mantidos apenas em configuração segura.
@@ -102,113 +232,326 @@ A distinção entre código integrado, publicação e activação é essencial.
 | Receptor Mbanji — `payment_status` #1000084 (reserva do cliente piloto) | `HTTP 200` `found`, `approval: pending`, `payment: unpaid`, `has_reference: false` |
 | Receptor Mbanji — `payment_status` #1000045 (reserva do cliente piloto) | `HTTP 200` `found`, `approval: approved`, `payment: unpaid`, `has_reference: false` |
 
-Os pedidos assinados foram gerados no próprio servidor, lendo o segredo directamente do `.env` sem o expor.
+Os pedidos assinados foram gerados no próprio servidor, lendo o segredo directamente da configuração sem o expor.
 
 **Nota sobre #1000085 e #1000087:** são reservas internas de teste da validação P0 (cliente distinto do piloto, sem telefone de cliente), pelo que o isolamento de propriedade do receptor as rejeita correctamente com `not_eligible`. A leitura autenticada ponta-a-ponta de `payment_status` foi confirmada com reservas existentes do cliente piloto (#1000084 e #1000045), ambas com `has_reference: false`. Numa repetição da bateria dentro do mesmo minuto, o limite `throttle:10,1` do endpoint devolveu `HTTP 429`, confirmando a limitação de pedidos.
 
 - **Sem efeitos de escrita:** tabela `kiesse_crm_booking_idempotency` com 0 linhas; nenhuma reserva criada desde as 13:30 WAT; `bc_booking_payments` inalterada (15 linhas); fila `jobs` vazia. Nenhuma reserva `execute` foi executada, nenhuma referência Multicaixa gerada e nenhuma mensagem WhatsApp enviada.
 - **Pendente:** teste de emissão de referência Multicaixa com valor positivo em sandbox (depende de token ProxyPay Sandbox isolado); exercício dos botões do painel da Kiesse Clientes com sessão de administrador; sincronização efectiva do pipeline de clientes após uma reserva real do piloto.
 
-### Histórico antes da centralização
+### 5.4 Histórico antes da centralização
 
 Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identificação por telefone, autenticação por e-mail, consultas à conta, confirmação/recusa, consultas de anúncios e receitas e gestão limitada de preço/disponibilidade. Worker dedicado, allowlist privada e fila com idempotência. O canal Clientes foi preservado. São capacidades do percurso existente na Mbanji, não prova de que já foram transferidas ao CRM. Verificar funcionalidades equivalentes durante a migração, incluindo boas-vindas após autenticação e redireccionamento para WhatsApp.
 
-### Testes já registados (histórico, não nova execução)
+### 5.5 Testes já registados (histórico, não nova execução)
 
 - 17/12: 36/36 casos determinísticos no canal legado Parceiros: router, assinatura, duplicados, allowlist, filas, autorização, decisão e bloqueio de pagamento; IA em simulação.
 - CRM: 7/7 consultas operacionais e 5/5 testes de autenticação/recusa de reservas já decididas; 17 testes de simulação de decisões com transacções revertidas.
 - API de escrita: 32 casos transaccionais, 9 casos de controlador, 5 de transporte simulado e 2 verificações de sintaxe; endpoint protegido e desactivado no último teste documentado.
 - Estes resultados não equivalem a um ciclo de reserva real ponta a ponta. Repetir suite na versão publicada e registar evidências sanitizadas.
 
-## 3. Plano por fases — estado e critérios de conclusão
+---
 
-| Fase do plano original | Estado | Falta para encerrar |
+## 6. Plano de execução restante — ordem obrigatória
+
+### P0.1 — Revalidar baseline e preservar canais (fases 0–2)
+
+- [ ] Confirmar a versão corrente em Hostinger e GitHub nos dois sistemas, saúde da aplicação e migrations aplicadas.
+- [ ] Inventariar WABA, aplicação, phone_number_id, subscrição webhook, origem das filas e responsáveis pelos envios do 501 e 050, sem imprimir segredos.
+- [ ] Confirmar perfis, associação ao workspace Mbanji, AOA e motor IA no painel; verificar permissões do administrador e operadores.
+- [ ] Confirmar flags de escrita e allowlist apenas para o número piloto autorizado; verificar que o 501 e 050 nativos continuam activos conforme o baseline. *(19/12: configuração `KIESSE_CRM_CLIENT_BOOKING_*` aplicada apenas ao piloto — secção 5.3.)*
+- [ ] Inventariar automações, fluxos, disparos e workers que podem emitir mensagens; garantir exclusividade por canal.
+- [ ] Guardar backups selectivos de código/configuração, schema, estados de fila e recibos; validar plano de reversão e procedimento de reconciliação. *(19/12: ensaio de reversão ainda por executar.)*
+- [ ] Guardar evidências sanitizadas e actualizar o preflight.
+
+**Gate:** inventário completo, backups recuperáveis, um único emissor por canal, CRM sem envio concorrente, saúde verificada.
+
+### P0.2 — Validar reservas e decisões reais no painel (fases 3–5)
+
+- [ ] Confirmar identidade do piloto pelos percursos normais, não forçar a sessão na base de dados. Verificar expiração, uso único, limites de e-mail, retorno ao WhatsApp e boas-vindas/menu uma única vez.
+- [ ] Seleccionar cenário interno com oferta elegível, cliente e parceiro distintos, datas válidas, inventário disponível e total positivo em AOA; isolar do catálogo público e de cobranças reais por ambiente de teste autorizado.
+- [ ] No painel **Agentes > Kiesse Clientes**, seleccionar oferta, datas, pessoas e consultar cotação do servidor. Apresentar resumo e pedir confirmação explícita.
+- [ ] Executar o pedido uma vez: validar número único, aprovação pendente, pagamento por efectuar, ausência de referência Multicaixa.
+- [ ] Repetir o mesmo ticket, duplo clique, reentrega e concorrência; confirmar uma única reserva lógica, uma única entrada de auditoria e resultado idempotente. Não repetir automaticamente uma execução de resultado incerto.
+- [ ] Validar que o pedido chega ao parceiro associado e que o resumo apresenta número, serviço, datas, pessoas, valor e estado. Testar canal de e-mail e WhatsApp dentro de sandbox/piloto autorizado.
+- [ ] No painel **Kiesse Parceiros**, preparar e executar confirmação de uma reserva de teste e recusa de outra. Exercitar igualmente os botões no WhatsApp do piloto, sem activar segundo emissor. *(19/12: aprovação #1000085 e recusa #1000087 feitas apenas pela API de decisão, com total 0 Kz; botões do painel do CRM e do WhatsApp ainda por exercitar.)*
+- [ ] Repetir decisões; validar autorização, propriedade, estado, prazo, indisponibilidade concorrente e ausência de alteração após repetição.
+- [ ] Testar que o pipeline Clientes e Parceiros reflectem a mesma reserva e correm sem cartões duplicados. *(19/12: pipeline Parceiros validado com três reservas internas; pipeline Clientes por validar após nova reserva do piloto.)*
+- [ ] Testar ausência de referência em estados pendente, recusado, expirado e em reserva própria.
+- [ ] Confirmar registos e estados na Mbanji, CRM e auditoria; testar reversão e regressão do 501 sem interromper o legado.
+
+**Gate:** zero duplicações observadas, zero acesso cruzado, zero pagamentos antecipados, uma única transição válida por reserva, auditoria consistente, sem alteração de tráfego real não autorizado e aprovação expressa para o próximo passo.
+
+### P0.3 — Multicaixa com valor positivo em ambiente sandbox (fase 5)
+
+- [ ] Obter token ProxyPay Sandbox dedicado por canal seguro; não copiar/usar credencial de produção. *(19/12: sandbox desactivado e sem chave própria na Mbanji — secção 5.2.)*
+- [ ] Configurar gateway/contexto isolado de teste, com endpoint sandbox, entidade de teste e callback autenticado. Não mudar globalmente o modo do gateway de produção.
+- [ ] Validar o montante real da cotação em AOA e aprovação explícita do parceiro antes de chamar o gateway.
+- [ ] Gerar uma referência de teste com valor positivo, validar entidade, referência, montante, prazo e correlação com booking_id.
+- [ ] Repetir emissão, aprovação e callback em concorrência; devolver referência ainda válida em vez de criar outra; resultado incerto requer reconciliação e não reenvio cego.
+- [ ] Simular pagamento confirmado pelo provedor de teste e validar assinatura, valor, moeda, identificação, estado e transição única para pago.
+- [ ] Validar ausência de cobrança em recusa/expiração, divergência de valor, callback inválido ou repetição.
+- [ ] Confirmar estado pago e comprovativo no CRM; testar resumo de WhatsApp autorizado, uma única vez.
+
+**Gate:** referência única e exclusivamente após aprovação, callback validado, um único pagamento lógico, sem cobrança real, sem mensagens duplicadas.
+
+**Bloqueador:** se não houver credencial sandbox, marcar o teste financeiro como bloqueado; continuar as tarefas de configuração, sombra e documentação que não dependam de pagamento, sem declarar a fase concluída.
+
+### P1 — Configurar caixa de entrada, canais, fluxos, automações e pipelines no CRM (fases 2 e 5)
+
+- [ ] Configurar no painel os dois canais e a associação a agentes/filas próprias; confirmar histórico de mensagens recebidas, enviadas e estados Meta (enviada/entregue/lida/falha).
+- [ ] Usar o identificador da mensagem Meta e a chave de evento de negócio para desduplicar; impor unicidade persistente, transacção e outbox; sem reenvio automático após envio incerto.
+- [ ] Medir cobertura do espelho, latência, falhas, histórico em falta, filas pendentes, duplicados, atendimento humano e reconciliação. Definir alarmes e responsáveis.
+
+Criar e validar tudo em rascunho inicialmente.
+
+| Fluxo/automação | Gatilho | Condição e acção |
 |---|---|---|
-| 0 — Auditoria e estabilização | Parcial | Inventariar webhooks, filas, tokens, regras de envio, workspace, logs, indicadores base, backup/restauro testado |
-| 1 — API operacional e espelho CRM | Parcial / publicado | Completar catálogo de operações, eventos persistentes/outbox, reconciliação, histórico de entrada/saída, templates e conexões |
-| 2 — CRM em modo sombra e consultas | Parcial / publicado | Testar ambos os canais sem envios, comparação com legado, autenticação/expiração, menu e acesso humano |
-| 3 — Piloto Parceiros (050) | Publicado; aprovação e recusa reais validadas pela API com o piloto (19/12) | Exercitar os botões no painel do CRM, validar sincronização com o pipeline do CRM e a referência Multicaixa única numa aprovação com valor |
-| 4 — Migração clientes (501) | Em curso (PR #10–#13 em `main`; PR #13 publicada e activada apenas em piloto — secção 2.3) | Exercitar o painel da Kiesse Clientes com sessão de administrador, teste Multicaixa com valor positivo em sandbox, handoff e transferência controlada de emissor |
-| 5 — Jornada completa e automações | Parcial | Aprovação obrigatória em website/WhatsApp para alojamentos, hotéis, tours e experiências; pagamento, cancelamento, disponibilidade, notificações e pipelines |
-| 6 — Consolidação operacional | Pendente | Desactivar emissão concorrente legada, recuperar falhas, formalizar observabilidade, acesso por funções, documentação e treino |
-| 7 — Expansão | Pendente | Abrir allowlist gradualmente após gates, validar carga e monitorização e aprovar operação geral |
+| Identificação Cliente | Mensagem no 501 | Identificar origem verificada; se parceiro, oferecer continuar como cliente, mudar ao 050 ou atendimento humano. |
+| Identificação Parceiro | Mensagem no 050 | Validar vínculo; solicitar autenticação segura se necessário; menu só após confirmação. |
+| Boas-vindas e menu | Identidade confirmada | Notificar uma vez por sessão válida, com retorno à conversa WhatsApp. |
+| Pesquisa e pedido | Intenção de reserva | Usar catálogo real; cotação/identidade e resumo; confirmação explícita antes da reserva. |
+| Novo pedido | Evento booking.pending | Actualizar pipeline, enviar solicitação ao parceiro pelo canal e e-mail autorizados; só um emissor. |
+| Aprovação | Evento booking.approved | Actualizar ambos os pipelines; fila única de emissão Multicaixa; nunca gerar pelo prompt da IA. |
+| Recusa/expiração | Evento booking.rejected ou booking.expired | Actualizar estados; informar cliente; sugerir alternativas sem cobrança. |
+| Referência gerada | Evento payment.reference_created | Enviar resumo e dados de pagamento por WhatsApp; reutilizar identificador do evento. |
+| Pagamento confirmado | Evento payment.paid validado | Actualizar pipeline, emitir confirmação e disponibilizar comprovativo uma única vez. |
+| Lembrete | Prazo comercial configurado | Só se ainda pendente e permitido pelo template/consentimento; deduplicação por reserva e janela. |
+| Atendimento humano | Pedido do utilizador ou falha | Atribuir fila/operador e suspender IA no diálogo enquanto o operador assume. |
 
-Não atribuir percentagem arbitrária de conclusão: a transição de produção depende de gates e evidências, não do número de ficheiros publicados.
+**Nota:** nomes de eventos são proposta de contrato; alinhar com os nomes efectivos já implementados antes de configurar os gatilhos. Nenhuma automação pode duplicar uma notificação nativa. Validar gatilhos, condições, tags e responsáveis.
 
-## 4. Próximas tarefas (ordem de execução)
+#### Pipeline Clientes
 
-### P0 — Segurança e piloto controlado
+Novo contacto → Qualificado → Pedido de reserva → Aguarda confirmação do parceiro → Aprovado/aguarda pagamento → Pago/concluído. Recusada/expirada e cancelada são estados alternativos, sem emissão indevida de pagamento.
 
-- [ ] Confirmar no painel a versão actual, workspace empresarial, perfis, permissões, AOA e motor IA já autorizado; gerir credenciais apenas em armazenamento seguro.
-- [ ] Inventariar identificadores dos dois números, WABA, aplicações Meta, webhook, templates e proprietários dos emissores; documentar somente nomes de configuração, nunca valores secretos.
-- [ ] Verificar se a sessão do piloto está activa e expira correctamente. Autenticar por link de e-mail de uso único ou código, com limites e sessão isolada por canal; após validação, enviar boas-vindas/menu uma vez e fornecer retorno à conversa WhatsApp.
-- [ ] Configurar flag de escrita apenas para allowlist privada após aprovação de activação; confirmar que o backend e CRM aplicam o mesmo escopo. A IA nunca ultrapassa a autorização do servidor.
-- [ ] Criar duas reservas internas controladas: confirmar uma e recusar outra, com decisão explícita em dois passos; testar ambos os botões no CRM e no WhatsApp. *(19/12: feito pela API de decisão — #1000085 aprovada e #1000087 recusada, dois passos; botões do painel do CRM ainda por exercitar.)*
-- [ ] Verificar autorização, reservas de outra conta, sessão expirada, duplo clique, reenvio, conflito de decisão e indisponibilidade. Não gerar cobrança real durante ensaios.
-- [ ] Confirmar registos e estados na Mbanji, CRM e auditoria; testar reversão e regressão do 501 sem interromper o legado. *(19/12: Mbanji e auditoria confirmadas; sincronização com o CRM e reversão por validar.)*
+#### Pipeline Parceiros
 
-**Gate:** zero mensagens duplicadas no conjunto de teste, zero acesso cruzado, zero pagamentos antecipados, uma única transição por reserva, auditoria consistente e aprovação expressa para o próximo passo.
+Novo pedido → Aguarda decisão → Confirmado ou recusado → Acompanhamento.
 
-### P1 — Caixa de entrada, canais e operação nativa CRM
+- [ ] Associar o cartão ao booking_id, canal, papel, conta, ambiente e revisão persistente.
+- [ ] Não criar novos cartões para replays; não aceitar revisão antiga nem sobrescrever decisões válidas com payload inconsistente.
+- [ ] Sincronizar estados oficiais vindos da Mbanji; não inferir pagamento através de texto do cliente ou resposta da IA.
+- [ ] Separar contactos e histórico por canal, mesmo quando o telefone é o mesmo.
+- [ ] Sincronizar templates aprovados na Meta; revalidar estado, categoria, idioma, variáveis, janela de atendimento de 24 h, fallback operacional e consentimento; um template pendente não pode ser tratado como aprovado.
+- [ ] Ensaiar fluxos com eventos sintéticos em modo sombra, verificar auditoria e activar uma regra de cada vez apenas quando o emissor concorrente tiver sido desligado.
 
-- [ ] Configurar no painel os dois canais e associação a agentes/filas próprias; confirmar histórico de mensagens recebidas, enviadas e estados Meta (enviada/entregue/lida/falha).
-- [ ] Usar identificador da mensagem Meta e chave de evento negócio para desduplicar; impor unicidade persistente, transacção e outbox; sem reenvio automático após envio incerto.
-- [ ] Importar e sincronizar templates aprovados; validar idioma, categoria, placeholders, janela de 24 h e fallback operacional; template pendente não pode ser tratado como aprovado.
-- [ ] Completar pipelines: Clientes (novo → qualificado → pedido → aguarda parceiro → aprovado/recusado → aguarda pagamento → pago/concluído); Parceiros (novo pedido → aguarda decisão → confirmado/recusado → acompanhamento); associar referência única e estados vindos da Mbanji, não inventados pela IA.
-- [ ] Criar fluxos e automações em rascunho no editor nativo: identificação, login, menu, consulta, pedido, decisão, lembrete, pagamento, atendimento humano. Validar gatilhos, condições, tags, responsáveis e interrupção da IA quando operador assume.
-- [ ] Activar automações uma de cada vez após teste de sombra. Garantir que nenhuma regra repete notificação enviada por outra.
-- [ ] Medir cobertura de espelho, latência, falhas, histórico faltante, filas pendentes, duplicados, atendimento humano e reconciliação. Definir alarmes e responsáveis.
+**Gate:** cada evento de teste consta uma única vez na caixa de entrada e no histórico e é processado uma vez; a automação não repete mensagem nativa; o fluxo pode ser reexecutado sem efeitos duplicados; as falhas são recuperáveis e visíveis.
 
-**Gate:** cada evento de teste deve constar uma única vez na caixa de entrada e histórico; pode ser reprocessado sem mensagem adicional; falhas são recuperáveis e visíveis.
+### P2 — Jornada completa de reservas, pagamentos e notificações (fase 5)
 
-### P2 — Jornada Parceiros e Clientes
-
-**Parceiros (050):** identificação → link seguro → retorno WhatsApp → boas-vindas/menu → reservas pendentes/próximas, detalhes, anúncios, disponibilidade, preços, receitas e apoio humano. Mostrar resumo legível com referência, alojamento, datas, hóspedes, total e estado; botões Confirmar / Recusar quando elegível. Operações financeiras ou alteração sensível requerem autorização explícita. Confirmar funcionalidade existente de preço/calendário antes da migração.
+**Parceiros (050):** identificação → link seguro → retorno WhatsApp → boas-vindas/menu → reservas pendentes/próximas, detalhes, anúncios, disponibilidade, preços, receitas e apoio humano. Mostrar resumo legível com número da reserva, alojamento, datas, hóspedes, total e estado; botões Confirmar / Recusar quando elegível. Operações financeiras ou alterações sensíveis requerem autorização explícita. Confirmar a funcionalidade existente de preço/calendário antes da migração.
 
 **Clientes (501):** identificação → pesquisa de casas/hotéis/tours/experiências → proposta → pedido de reserva → aprovação do proprietário → referência Multicaixa → pagamento → confirmação final. Se o telefone pertencer a parceiro, oferecer canal 050 ou humano; se continuar no 501, tratá-lo como cliente e impedir reservas dos próprios anúncios. Ícone/contacto WhatsApp público aponta para o 501.
 
-- [ ] Consolidar API operacional de pesquisa, disponibilidade, criação de pedido, decisão, geração de pagamento, consulta de estado, cancelamento e sincronização de inventário. A API verifica propriedade, escopo, preço, estado e conflitos independentemente da IA.
-- [ ] Aplicar aprovação obrigatória em todas as categorias e origens (site e WhatsApp), inclusive chamadas directas à API. Disponibilidade pesquisável não é confirmação final do parceiro.
-- [ ] Gerar número único da reserva no pedido; enviar resumo WhatsApp com referência da reserva, datas, pessoas, total Kz e estado. Não confundir número da reserva com referência Multicaixa.
+- [ ] Consolidar a API operacional de pesquisa, disponibilidade, criação de pedido, decisão, geração de pagamento, consulta de estado, cancelamento e sincronização de inventário. A API verifica propriedade, escopo, preço, estado e conflitos independentemente da IA.
+- [ ] Aplicar aprovação obrigatória em todas as categorias (alojamentos, hotéis, tours e experiências) e origens (site e WhatsApp), inclusive chamadas directas à API. Disponibilidade pesquisável não é confirmação final do parceiro.
+- [ ] Gerar o número único da reserva no pedido; enviar resumo WhatsApp com o número da reserva, datas, pessoas, total Kz e estado. Não confundir o número da reserva com a referência Multicaixa.
 - [ ] Depois de decisão aprovada, gerar automaticamente uma única referência Multicaixa e enviar resumo + instruções por WhatsApp (referência do pagamento distinta da reserva). Recusa/expiração nunca gera cobrança e comunica alternativas.
-- [ ] Enviar pedido ao parceiro via WhatsApp e e-mail; mapear a decisão para o mesmo registo. O e-mail de autenticação é complementar ao WhatsApp.
-- [ ] Testar expiração, indisponibilidade simultânea, recusa, pagamento duplicado, callback financeiro, cancelamento, intervenção humana, e falha de entrega; registar resultado na Mbanji e no CRM.
+- [ ] Enviar o pedido ao parceiro via WhatsApp e e-mail; mapear a decisão para o mesmo registo. O e-mail de autenticação é complementar ao WhatsApp.
+- [ ] Testar expiração, indisponibilidade simultânea, recusa, pagamento duplicado, callback financeiro repetido, cancelamento, intervenção humana e falha de entrega; registar o resultado na Mbanji e no CRM.
 
-### P3 — Transferência de responsabilidade por canal
+**Gate:** ciclo ponta a ponta concluído para aprovado/pago e recusado/expirado, com uma única referência após aprovação, nenhuma cobrança antes da aprovação e notificações sem duplicados.
 
-- [ ] Executar teste sombra comparando saída proposta, sem enviar; verificar assinatura e deduplicação de webhook; validar segregação 050/501.
-- [ ] Migrar primeiro o piloto 050: pausar emissor legado apenas para o escopo migrado, confirmar drenagem das filas, transferir titularidade para CRM e testar uma mensagem/evento de cada tipo. Não alterar 501.
-- [ ] Alargar 050 por pequenos grupos, após aprovação. Só depois migrar 501, com regressão de pesquisa/pedidos/pagamentos e suporte humano.
-- [ ] Consolidar filas, auditoria, logs, indicadores, alertas de credenciais a expirar, permissões, formação, runbook, backup e reconciliação. Versionar alterações da plataforma Mbanji no repositório próprio autorizado, sem segredos.
-- [ ] Encerrar legado de envio apenas quando existir substituição comprovada. Preservar histórico e dados operacionais.
+### P3 — Transferência controlada do emissor, consolidação e expansão (fases 3, 4, 6 e 7)
 
-## 5. Matriz mínima de aceitação
+Executar primeiro Parceiros 050 para o piloto; só depois, mediante aceitação, Clientes 501.
 
-| Teste | Resultado obrigatório |
+1. Executar teste sombra comparando a saída proposta do CRM com o legado, sem enviar; confirmar a janela de migração e a autorização do responsável; guardar baseline.
+2. Pausar novas respostas nativas no escopo exacto a migrar, sem eliminar a recepção, filas ou recibos. Drenar envios em curso ou assinalar uncertain.
+3. Reconciliar última mensagem, estados da Meta, reservas, referências e eventos pendentes.
+4. Configurar encaminhamento/receptor Meta para o CRM pelo mecanismo suportado, confirmando associação WABA/app e phone_number_id. Se os números partilharem infraestrutura, usar encaminhamento exclusivo e temporário do escopo migrado; não ligar emissores simultâneos.
+5. Verificar assinatura, isolamento, webhook, media e dados da conversa sem enviar.
+6. Activar emissor e agente CRM **só depois de provar que o emissor anterior ficou inactivo no escopo migrado**.
+7. Testar uma conversa real controlada, autenticação, menu, pesquisa/decisão, estado de entrega e intervenção humana.
+8. Transferir notificações de negócio pendentes com os IDs originais e verificar ausência de duplicados; não reprocessar enviados ou incertos cegamente.
+9. Observar métricas, confirmar continuidade do canal independente, documentar GO/NO-GO.
+10. Alargar o 050 por pequenos grupos de parceiros voluntários, após autorização expressa. Só após aceitação do 050, aplicar o mesmo procedimento ao 501, com regressão de pesquisa, reserva e pagamento e suporte humano.
+
+Não modificar a ligação Meta dos dois números em simultâneo sem verificar o impacto. Preservar credenciais anteriores para reversão até aceitação.
+
+**Consolidação e expansão (fases 6 e 7):**
+
+- [ ] Reconciliar a caixa de entrada e histórico mínimo autorizado, IDs Meta, eventos de negócio e estados. Não importar códigos OTP, links privados ou credenciais.
+- [ ] Validar dashboards de operação, permissões por função, retenção de dados e alertas (incluindo credenciais a expirar).
+- [ ] Versionar o código do backend Mbanji (bc-cms) e do CRM nos repositórios correctos, com migrations, testes, instruções e exclusão de segredos.
+- [ ] Criar manual de operador/supervisor, runbook e procedimentos de intervenção, falha de identidade, erro de pagamento e reversão.
+- [ ] Formar operadores e executar simulação de atendimento humano.
+- [ ] Documentar aceitação técnica e comercial.
+- [ ] Encerrar a emissão legada apenas quando existir substituição comprovada; recolher métricas e decidir cada expansão. Não abrir globalmente antes dos gates.
+
+---
+
+## 7. Jornada e apresentação das mensagens
+
+### Clientes
+
+- Entrada no 501, identificação do papel e pesquisa.
+- Se o número pertence a parceiro: explicar que no 501 será tratado como cliente; oferecer continuar, mudar à Kiesse Parceiros ([WhatsApp 050](https://wa.me/244931795050)) ou atendimento humano. Não permitir reserva dos seus próprios anúncios.
+- Mostrar apenas ofertas, datas, disponibilidade indicativa e preços devolvidos pelas ferramentas.
+- Antes do pedido: apresentar cotação e pedir confirmação explícita.
+- Após criação: enviar número da reserva devolvido pelo backend, serviço, datas, hóspedes/pessoas, total Kz e estado pendente. Não pedir pagamento.
+
+**Modelo ilustrativo — dados dinâmicos obrigatórios, não mensagem real:**
+
+```text
+✅ Pedido de reserva recebido
+
+Reserva: #[número do sistema]
+🏡 [Serviço]
+📅 [Datas]
+👥 [Pessoas]
+💰 Total: [valor] Kz
+
+Estado: ⏳ Aguarda confirmação do parceiro
+
+Ainda não efectue o pagamento.
+Assim que a disponibilidade for confirmada,
+enviamos a referência Multicaixa pelo WhatsApp.
+```
+
+Após aprovação e geração autorizada pelo backend:
+
+```text
+✅ Disponibilidade confirmada
+
+Reserva: #[número do sistema]
+🏡 [Serviço]
+📅 [Datas]
+💰 Total: [valor] Kz
+
+Pagamento Multicaixa
+Entidade: [entidade real]
+Referência: [referência real]
+Montante: [valor] Kz
+Válida até: [prazo real]
+
+A confirmação final será enviada após o pagamento
+validado pelo sistema.
+```
+
+O pedido iniciado no website deve seguir os mesmos estados e utilizar o 501 para resumo, referência e acompanhamento, quando a identificação, autorização e regras de mensagem o permitirem. O ícone WhatsApp do site aponta para https://wa.me/244976098501.
+
+### Parceiros
+
+Após autenticação verificada, uma única mensagem de boas-vindas e menu. Dar preferência a lista/botões interactivos Meta quando suportados; disponibilizar alternativa textual.
+
+```text
+✅ Identidade confirmada, [primeiro nome].
+
+Bem-vindo à Kiesse Parceiros.
+Como posso ajudar?
+
+1. Reservas pendentes
+2. Confirmar ou recusar reservas
+3. Meus anúncios
+4. Disponibilidade e preços
+5. Receitas
+6. Atendimento humano
+```
+
+Para cada reserva: número real, serviço, datas, pessoas, total Kz, estado de aprovação e pagamento em linhas distintas. Botões **Confirmar** / **Recusar** só para reservas elegíveis, com confirmação explícita e autorização no servidor. Não partilhar contactos de clientes sem autorização.
+
+## 8. Critérios de aceitação e matriz de testes
+
+| Cenário | Resultado obrigatório |
 |---|---|
-| Mesmo webhook entregue 3 vezes / worker reiniciado | Uma entrada lógica, no máximo um envio |
-| Eventos simultâneos pelos dois canais | Encaminhamento para perfil correcto, sem mistura de sessões |
-| Parceiro sem autenticação / sessão expirada / conta alheia | Acesso negado; nenhum dado divulgado |
-| Link confirmado duas vezes | Uma sessão válida e uma mensagem de boas-vindas, sem repetição |
-| Aprovar/recusar duas vezes ou em concorrência | Uma decisão atómica, resultado idempotente e auditado |
-| Cliente tenta pagar antes de aprovação ou após recusa | Bloqueado na API |
-| Aprovação repetida / callback repetido | Uma referência e uma notificação; pagamento conciliado |
-| Parceiro tenta reservar anúncio próprio | Recusado no servidor; alternativas permitidas |
-| Operador humano assume conversa | IA e automações concorrentes suspensas nesse contexto |
-| Meta indisponível, template pendente ou envio incerto | Erro visível, reconciliação e sem reenvio cego |
-| Reversão de canal | Legado reactivado apenas após confirmação de que CRM parou de emitir; histórico preservado |
+| Webhook válido/inválido/replay/reentrega concorrente (mesmo webhook entregue 3 vezes, worker reiniciado) | Aceite uma vez; rejeição segura ou duplicate; uma entrada lógica e no máximo um envio; sem efeitos suplementares. |
+| Mesmo contacto / eventos simultâneos no 501 e 050 | Encaminhamento para o perfil correcto; sessões e conversas separadas, permissões independentes. |
+| Sessão expirada, parceiro sem autenticação, telefone não autorizado ou reserva de terceiros | Bloqueio sem exposição de dados. |
+| Link/código repetido ou expirado | Inválido; nunca no histórico da IA. Link confirmado duas vezes gera uma sessão válida e uma mensagem de boas-vindas, sem repetição. |
+| Criação sem preço válido, sem confirmação ou anterior ao inventário | Rejeitada sem criar reserva. |
+| Reserva própria | Bloqueada pelo servidor; alternativas permitidas. |
+| Criação válida pelo website e pelo WhatsApp | Número único, pedido pendente, sem referência. |
+| Concorrência/duplo clique/crash/timeout | Uma única reserva ou estado uncertain para reconciliação, nunca repetição cega. |
+| Decisão Confirmar/Recusar, duas vezes ou em concorrência | Só parceiro titular; uma decisão efectiva e atómica; replay sem efeito, resultado idempotente e auditado. |
+| Datas bloqueadas, ocupadas, capacidade insuficiente | Disponibilidade revalidada pelo backend. |
+| Pagamento antes de autorização, recusa ou expiração | Bloqueado em todos os caminhos, incluindo a API. |
+| Aprovação positiva em sandbox; aprovação ou callback repetido | Uma referência válida e uma notificação, sem cobrança real; pagamento conciliado. |
+| Callback inválido, repetido, valor divergente | Nenhum pagamento indevido; apenas confirmação legítima. |
+| Template pendente, janela encerrada ou opt-out | Sem envio indevido; fallback autorizado. |
+| Falha Meta/CRM/ProxyPay | Operação preservada; falha visível; estados incertos reconciliados, sem reenvio cego. |
+| Operador assume diálogo | IA e automações deixam de responder enquanto atribuído. |
+| Cartões do pipeline / replay de evento | Um cartão por reserva, papel e ambiente; estado actual correcto. |
+| Rollback 050/501 | Continuidade sem duplo emissor, perda de dados ou referência órfã; legado reactivado apenas após confirmação de que o CRM parou de emitir; histórico preservado. |
 
-## 6. Reversão, segurança e governação
+### Registo de cada teste
 
-1. Diante de duplicados, falhas de autorização, pagamentos indevidos ou perda de mensagens, suspender imediatamente a nova emissão e as automações no escopo afectado.
-2. Desactivar a funcionalidade de escrita no CRM e backend pelas flags respectivas; preservar consultas seguras se apropriado. Não apagar dados históricos, decisões ou referências financeiras.
-3. Drenar/reconciliar filas e eventos incertos, validar qual emissor possui responsabilidade, restaurar legado apenas para o escopo revertido. Não reenviar sem verificação.
-4. Usar versão anterior CRM comprovada (f051f7ea para regresso à simulação, se necessário) e backups específicos da Mbanji, após verificação de compatibilidade; não reverter automaticamente dados de negócio.
-5. Registar incidente, timestamp, versões, eventos sanitizados e decisão de retoma; obter aprovação antes de voltar a activar.
-6. Nunca versionar tokens, códigos de login, números pessoais do piloto, dados de hóspedes, chaves privadas ou referências de pagamento reais. Manter allowlists e segredos em configuração segura. Este repositório é público.
+Guardar data WAT, ambiente, versão/commit, cenário, identificador sanitizado da reserva/evento, resultado esperado/observado, estado antes/depois, mensagens/reservas/pagamentos criados, evidência de auditoria e responsável pela aprovação. Nunca guardar credenciais nem dados de identificação desnecessários.
 
-## 7. Decisão recomendada
+## 9. Operação e monitorização
 
-O PR #8 está em produção, mas o CRM ainda é um ambiente de teste para os dois agentes conforme o painel observado. A próxima intervenção é validar e activar exclusivamente o piloto de decisões através dos gates P0, antes de promover o CRM a emissor do 050. Em paralelo, completar as configurações nativas e a reconciliação de eventos sem envio (P1). Manter o 501 e a operação actual até que os critérios sejam cumpridos. Actualizar este documento após cada fase com data, versão, evidências, problemas e decisão go/no-go.
+| Indicador | Objectivo inicial / alerta proposto |
+|---|---|
+| Mensagens duplicadas | Zero nos testes; investigar imediatamente qualquer duplicação observada. |
+| Pagamento antecipado | Zero; incidente crítico. |
+| Acesso cruzado entre contas/canais | Zero; incidente crítico. |
+| Eventos de pipeline sem confirmação | Monitorizar backlog e idade; alerta acima de 5 minutos. |
+| Latência de espelhamento | Objectivo de até 60 segundos em condições normais, sujeito a medição. |
+| Envios incertos | Sem repetição automática; reconciliação manual/auditada. |
+| Entrega e leitura Meta | Monitorizar por canal e tipo de mensagem. |
+| Aprovação e pagamento | Tempo até decisão, referências válidas, taxa de pagamento e expiração. |
+| Saúde técnica | HTTP/API, fila, falhas de assinatura, token próximo da expiração. |
 
-**Natureza desta revisão:** apenas documentação; não altera aplicações, dados, credenciais, mensagens, webhooks ou comportamento de produção. Os resultados P0 registados na secção 2.1 referem-se à intervenção de validação descrita, executada apenas sobre reservas internas de teste.
+Definir responsáveis e limites definitivos antes do cutover; correlacionar event_id, booking_id e provider_message_id sem expor segredos.
+
+## 10. Publicação, reversão, segurança e governação
+
+### Publicação
+
+- [ ] Alterações em ramo independente, PR e revisão; sem segredos.
+- [ ] Testes unitários, integração, concorrência, migrations, TypeScript/ESLint/build; suites de regressão do backend.
+- [ ] Backup selectivo e versão identificada antes da mudança.
+- [ ] Publicar código com flags desactivadas por omissão; testar health e segurança.
+- [ ] Activar apenas funcionalidades/escopos autorizados do piloto; verificar comportamento e auditoria.
+- [ ] Registar versão, deploy, migrations, configuração não secreta, evidências, limites e GO/NO-GO.
+- [ ] Não desligar a operação existente até aceitar a transferência exclusiva do emissor.
+
+### Reversão
+
+Gatilhos: envio duplicado ou pelo número errado, acesso indevido, pagamento sem aprovação, falhas de autorização, perda do histórico ou de mensagens, falhas persistentes ou degradação significativa.
+
+1. Suspender imediatamente a nova funcionalidade/emissor e as automações do canal afectado, preservando a recepção e registos.
+2. Desactivar a funcionalidade de escrita no CRM e no backend pelas flags respectivas; preservar consultas seguras se apropriado. Identificar eventos enviados, consumidos e uncertain; suspender reenvios automáticos. Não apagar dados históricos, decisões ou referências financeiras.
+3. Confirmar que o novo emissor está efectivamente parado antes de restaurar o antigo, apenas para o escopo revertido. Reconciliar filas.
+4. Reconciliar recibos, referências, decisões, reservas e pagamentos. Nunca criar nova referência sem verificar a anterior; não reenviar sem verificação.
+5. Repor código/configuração selectivos previamente guardados quando necessário (versão anterior do CRM comprovada, por exemplo `f051f7ea` para regresso à simulação, e backups específicos da Mbanji, após verificação de compatibilidade); não restaurar integralmente uma base de dados que contém novas transacções.
+6. Verificar saúde, canal independente, autenticação, reservas, referência e caixa de entrada.
+7. Documentar incidente, impacto, timestamp, versões, eventos sanitizados, correcção e decisão para nova tentativa; obter aprovação antes de voltar a activar.
+
+Flag `KIESSE_CRM_CLIENT_BOOKING_ENABLED`: desactivar o caminho de escrita do piloto nos componentes afectados se for necessário interromper a integração Clientes. Verificar nomes e local de configuração efectivos antes da intervenção; não alterar outras flags ou credenciais indiscriminadamente.
+
+### Segurança e governação
+
+Nunca versionar tokens, códigos de login, números pessoais do piloto, dados de hóspedes ou clientes, chaves privadas ou referências de pagamento reais. Manter allowlists e segredos em configuração segura. Este repositório é público e o conteúdo publicado deve estar sempre sanitizado.
+
+## 11. Decisão recomendada e próxima intervenção
+
+**Objectivo:** concluir a validação transaccional em piloto (P0), sem interromper o atendimento actual.
+
+A PR #13 está integrada e publicada em `crm.mbanji.ao`, activa apenas para o piloto, com o envio WhatsApp pelo CRM desactivado. O CRM continua em modo de teste para os dois agentes e ainda não é emissor de nenhum canal. A próxima intervenção é fechar o P0:
+
+1. Reabrir o painel CRM no workspace Mbanji e confirmar versão, agentes, estado das flags, permissões e sessão do piloto.
+2. Preparar cenário de reserva de teste com cliente e parceiro distintos e montante positivo, em ambiente isolado.
+3. Validar os botões de criação, confirmação e recusa; replays e concorrência.
+4. Configurar ProxyPay Sandbox dedicado quando a credencial estiver disponível.
+5. Validar referência única após aprovação, callback e sincronização efectiva nos pipelines Clientes e Parceiros.
+6. Actualizar a PR #9 com evidências, consolidar os fluxos nativos em rascunho (P1) e definir a janela autorizada de cutover 050.
+7. Só depois considerar a migração do 501 e expansão para todos os parceiros.
+
+Em paralelo, completar as configurações nativas e a reconciliação de eventos sem envio (P1). Manter o 501, o 050 e a operação actual até que os critérios sejam cumpridos.
+
+Não avançar para emissão real por ausência de sandbox, não tratar os testes de 0 Kz como validação financeira e não declarar o CRM como emissor central antes da transferência operacional.
+
+**Natureza desta revisão:** apenas documentação; não altera aplicações, dados, credenciais, mensagens, webhooks ou comportamento de produção. Os resultados registados na secção 5 referem-se às intervenções descritas, executadas apenas sobre reservas internas de teste e verificações de leitura/segurança.
+
+## 12. Fontes e controlo de alterações
+
+- [Repositório CRM WACRM](https://github.com/hjmiguel/wacrm).
+- [PR #9 — Plano director e ponto de situação](https://github.com/hjmiguel/wacrm/pull/9), rascunho com evidências detalhadas de 19/12/2026 (commit anterior `0779416e`).
+- [PR #8 — Decisões efectivas Parceiros](https://github.com/hjmiguel/wacrm/pull/8).
+- [PR #12 — Webhook e sincronização](https://github.com/hjmiguel/wacrm/pull/12).
+- [PR #13 — API e painel Kiesse Clientes](https://github.com/hjmiguel/wacrm/pull/13).
+- Plano de execução restante revisto de 19/12/2026, plano detalhado de arquitectura de 18/12/2026 e auditoria de Fase 0.
+
+**Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
