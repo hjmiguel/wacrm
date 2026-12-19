@@ -1,6 +1,6 @@
 # Kiesse — Plano director e ponto de situação da integração CRM
 
-**Actualização:** 19/12/2026, 13:20 (WAT) · **Empresa:** Mbanji · **Âmbito:** CRM, WhatsApp, agentes IA e plataforma de reservas.
+**Actualização:** 19/12/2026, 13:40 (WAT) · **Empresa:** Mbanji · **Âmbito:** CRM, WhatsApp, agentes IA e plataforma de reservas.
 
 ## 1. Objectivo e arquitectura de destino
 
@@ -34,7 +34,7 @@ A distinção entre código integrado, publicação e activação é essencial.
 | Decisões efectivas com dupla confirmação | Publicada; aprovação e recusa reais executadas pela API de decisão com o parceiro piloto (19/12, 08:58 WAT) — ver secção 2.1 | [PR #8](https://github.com/hjmiguel/wacrm/pull/8), [58b830fb](https://github.com/hjmiguel/wacrm/commit/58b830fbbb734ba430bdadb5e55fc57d94637a75) |
 | Pré-visualização segura do catálogo na Kiesse Clientes | Integrada em `main` | [PR #10](https://github.com/hjmiguel/wacrm/pull/10), `a5339e36`; isolamento de auto-respostas em [PR #11](https://github.com/hjmiguel/wacrm/pull/11), `d0dee0ed` |
 | Webhook assinado de reservas e sincronização idempotente dos pipelines | Integrada em `main` | [PR #12](https://github.com/hjmiguel/wacrm/pull/12), `290505d1` (`sync_kiesse_booking` para `clientes` e `parceiros`) |
-| Kiesse Clientes piloto — receptor Mbanji com idempotência persistente, painel CRM e sync de pipeline | Implementada e testada; aguarda aprovação para merge/activação em piloto (ver secção 2.2) | [PR #13](https://github.com/hjmiguel/wacrm/pull/13), `30242cd5` (draft); receptor Mbanji publicado desactivado por omissão (`HTTP 503 disabled`) |
+| Kiesse Clientes piloto — receptor Mbanji com idempotência persistente, painel CRM e sync de pipeline | Integrada em `main` e publicada em `crm.mbanji.ao`; activada exclusivamente para o número piloto (ver secções 2.2 e 2.3) | [PR #13](https://github.com/hjmiguel/wacrm/pull/13), merge `a1b12c77`; deploy `crm.mbanji.ao` 19/12, 13:35 WAT |
 | Pipeline operacional integral CRM e envio em produção | Não concluído | Exige piloto real, reconciliação e transferência de responsabilidade |
 | Template novo pedido de reserva na Meta | Submetido; último estado conhecido PENDING em 17/12 | Revalidar estado antes de usar fora da janela de conversação |
 
@@ -79,6 +79,36 @@ A distinção entre código integrado, publicação e activação é essencial.
   - Inspeccionada a configuração `g_proxypay_*` na Mbanji: o gateway está ligado apenas em **produção** (`g_proxypay_sandbox` desactivado e `g_proxypay_sandbox_api_key` vazio). Por segurança, **nenhuma referência ou cobrança real foi executada**. O teste de emissão de referência Multicaixa com valor positivo em sandbox fica dependente da configuração de um token de API ProxyPay Sandbox num ambiente/contexto isolado, sem alterar o gateway de produção.
 - **Invariantes preservados:** canal de produção Kiesse Clientes (+244 976 098 501) intacto, zero mensagens WhatsApp enviadas pelo CRM e nenhuma reserva real ou pagamento alterado.
 
+### 2.3 Publicação em piloto — merge da PR #13 e deploy (19/12/2026, 13:35 WAT)
+
+- **Merge:** a [PR #13](https://github.com/hjmiguel/wacrm/pull/13) foi integrada em `main` no commit [`a1b12c77`](https://github.com/hjmiguel/wacrm/commit/a1b12c774bca757e7998f8d9d47990e37c1a3b3e), após aprovação.
+- **Configuração (apenas piloto):** adicionadas as variáveis `KIESSE_CRM_CLIENT_BOOKING_*` nos dois servidores (CRM: 6 variáveis, 30 → 36; Mbanji: 5 variáveis, 96 → 101), com `KIESSE_CRM_CLIENT_BOOKING_ENABLED=true` e allowlist restrita ao número piloto. Cópias de segurança `.env.bak-20261219-client-booking` guardadas em ambos. Na Mbanji foram executados `config:clear` e `route:clear`. Valores secretos e número do piloto mantidos apenas em configuração segura.
+- **Deploy automático em `crm.mbanji.ao` (Hostinger):** build `01a28e4c` iniciado às 13:34:38 WAT a partir de `main`, com checkout do commit `a1b12c7`; publicação concluída e `current` trocado para a nova versão às 13:35:35 WAT; aplicação reiniciada e deploy concluído às 13:35:40 WAT (1 min 00 s). Os processos `next-server` activos (iniciados às 13:35:42 e 13:36:29 WAT) correm a partir da versão `01a28e4c` e têm as 6 variáveis `KIESSE_CRM_CLIENT_BOOKING_*` carregadas (`ENABLED=true`, número piloto correspondente). A rota `/api/ai/kiesse-client-bookings` existe no build publicado e não existia na versão anterior.
+- **Envio WhatsApp pelo CRM:** nenhum envio automático activado. A PR #13 apenas acrescenta a biblioteca, a rota de API autenticada e o painel da Kiesse Clientes (5 ficheiros), sem qualquer caminho de envio; o painel indica explicitamente que o CRM não envia WhatsApp nem emite referências. Os dois canais WhatsApp actuais mantêm-se inalterados.
+- **Verificações live (13:36–13:39 WAT):**
+
+| Verificação | Resultado |
+|---|---|
+| `https://crm.mbanji.ao/` | `HTTP 307` → `/dashboard` → `HTTP 307` → `/login` (`HTTP 200`) |
+| `https://crm.mbanji.ao/api/health` | `HTTP 200` (`status: ok`, `database: ok`) |
+| `GET https://crm.mbanji.ao/api/ai/kiesse-client-bookings` sem sessão | `HTTP 401` (`Não autorizado`) |
+| `https://mbanji.ao/` | `HTTP 200` |
+| Receptor Mbanji — HMAC inválido | `HTTP 401` `invalid_signature` |
+| Receptor Mbanji — timestamp expirado (−300 s) | `HTTP 401` `invalid_signature` |
+| Receptor Mbanji — telefone fora do piloto | `HTTP 422` `not_allowed` |
+| Receptor Mbanji — `execute` sem `confirmed: true` | `HTTP 422` `confirmation_required` |
+| Receptor Mbanji — `prepare` na oferta em rascunho #133 | `HTTP 200` `not_eligible` |
+| Receptor Mbanji — `payment_status` #1000085 e #1000087 | `HTTP 200` `not_eligible` (ver nota) |
+| Receptor Mbanji — `payment_status` #1000084 (reserva do cliente piloto) | `HTTP 200` `found`, `approval: pending`, `payment: unpaid`, `has_reference: false` |
+| Receptor Mbanji — `payment_status` #1000045 (reserva do cliente piloto) | `HTTP 200` `found`, `approval: approved`, `payment: unpaid`, `has_reference: false` |
+
+Os pedidos assinados foram gerados no próprio servidor, lendo o segredo directamente do `.env` sem o expor.
+
+**Nota sobre #1000085 e #1000087:** são reservas internas de teste da validação P0 (cliente distinto do piloto, sem telefone de cliente), pelo que o isolamento de propriedade do receptor as rejeita correctamente com `not_eligible`. A leitura autenticada ponta-a-ponta de `payment_status` foi confirmada com reservas existentes do cliente piloto (#1000084 e #1000045), ambas com `has_reference: false`. Numa repetição da bateria dentro do mesmo minuto, o limite `throttle:10,1` do endpoint devolveu `HTTP 429`, confirmando a limitação de pedidos.
+
+- **Sem efeitos de escrita:** tabela `kiesse_crm_booking_idempotency` com 0 linhas; nenhuma reserva criada desde as 13:30 WAT; `bc_booking_payments` inalterada (15 linhas); fila `jobs` vazia. Nenhuma reserva `execute` foi executada, nenhuma referência Multicaixa gerada e nenhuma mensagem WhatsApp enviada.
+- **Pendente:** teste de emissão de referência Multicaixa com valor positivo em sandbox (depende de token ProxyPay Sandbox isolado); exercício dos botões do painel da Kiesse Clientes com sessão de administrador; sincronização efectiva do pipeline de clientes após uma reserva real do piloto.
+
 ### Histórico antes da centralização
 
 Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identificação por telefone, autenticação por e-mail, consultas à conta, confirmação/recusa, consultas de anúncios e receitas e gestão limitada de preço/disponibilidade. Worker dedicado, allowlist privada e fila com idempotência. O canal Clientes foi preservado. São capacidades do percurso existente na Mbanji, não prova de que já foram transferidas ao CRM. Verificar funcionalidades equivalentes durante a migração, incluindo boas-vindas após autenticação e redireccionamento para WhatsApp.
@@ -98,7 +128,7 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 | 1 — API operacional e espelho CRM | Parcial / publicado | Completar catálogo de operações, eventos persistentes/outbox, reconciliação, histórico de entrada/saída, templates e conexões |
 | 2 — CRM em modo sombra e consultas | Parcial / publicado | Testar ambos os canais sem envios, comparação com legado, autenticação/expiração, menu e acesso humano |
 | 3 — Piloto Parceiros (050) | Publicado; aprovação e recusa reais validadas pela API com o piloto (19/12) | Exercitar os botões no painel do CRM, validar sincronização com o pipeline do CRM e a referência Multicaixa única numa aprovação com valor |
-| 4 — Migração clientes (501) | Em curso (PR #10–#12 em `main`; PR #13 e receptor Mbanji prontos para aprovação em piloto) | Merge/activação em piloto da PR #13, teste Multicaixa com valor positivo em sandbox, handoff e transferência controlada de emissor |
+| 4 — Migração clientes (501) | Em curso (PR #10–#13 em `main`; PR #13 publicada e activada apenas em piloto — secção 2.3) | Exercitar o painel da Kiesse Clientes com sessão de administrador, teste Multicaixa com valor positivo em sandbox, handoff e transferência controlada de emissor |
 | 5 — Jornada completa e automações | Parcial | Aprovação obrigatória em website/WhatsApp para alojamentos, hotéis, tours e experiências; pagamento, cancelamento, disponibilidade, notificações e pipelines |
 | 6 — Consolidação operacional | Pendente | Desactivar emissão concorrente legada, recuperar falhas, formalizar observabilidade, acesso por funções, documentação e treino |
 | 7 — Expansão | Pendente | Abrir allowlist gradualmente após gates, validar carga e monitorização e aprovar operação geral |
