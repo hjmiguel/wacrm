@@ -32,16 +32,19 @@ function PartnerConnectionTest() {
   const [lines, setLines] = useState<string[]>([]);
   const [selected, setSelected] = useState('');
   const [question, setQuestion] = useState('');
+  const [bookingId, setBookingId] = useState('');
+  const validBookingId = /^[1-9]\d*$/.test(bookingId) && Number.isSafeInteger(Number(bookingId));
   useEffect(() => {
     if (!authenticated) return;
     const timer = window.setTimeout(() => {
       setAuthenticated(false);
       setLines([]);
+      setBookingId('');
       setStatus('Verifique novamente a sessão do piloto.');
     }, 60_000);
     return () => window.clearTimeout(timer);
   }, [authenticated, selected]);
-  async function run(query = 'status', label = '', message?: string) {
+  async function run(query = 'status', label = '', message?: string, preview?: { booking_id: number; decisao: 'confirmar' | 'recusar' }) {
     if (busy) return;
     setBusy(true);
     setStatus(null);
@@ -51,17 +54,18 @@ function PartnerConnectionTest() {
     try {
       const response = await fetch('/api/ai/kiesse-profiles', {
         method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(message ? { message } : { query }),
+        body: JSON.stringify(preview ? { preview } : message ? { message } : { query }),
       });
       const data = await response.json();
       if (!response.ok) { setStatus(data.error || 'Não foi possível consultar. Aguarde um minuto.'); return; }
-      const active = ['connected', 'unsupported', 'ai_unavailable'].includes(data.state) && data.authenticated === true;
+      const active = ['connected', 'unsupported', 'ai_unavailable', 'preview_unavailable'].includes(data.state) && data.authenticated === true;
       setAuthenticated(active);
       setStatus(data.state === 'connected'
         ? 'API ligada (só leitura). Sessão do piloto: ' + (active ? 'activa.' : 'não autenticada.')
         : data.state === 'authentication_required' ? 'Sessão não autenticada ou expirada. Confirme a identidade pelo WhatsApp Parceiros.'
         : data.state === 'unsupported' ? 'Neste teste posso consultar reservas, anúncios e receitas do mês. Não posso alterar dados.'
         : data.state === 'ai_unavailable' ? 'Motor de IA indisponível. Use os botões de consulta.'
+        : data.state === 'preview_unavailable' ? 'Simulação ainda não disponível no servidor Mbanji.'
         : data.state === 'disabled' ? 'API desactivada no servidor.'
         : data.state === 'not_allowed' ? 'Canal ou conta não autorizados.'
         : 'Consulta indisponível.');
@@ -91,6 +95,15 @@ function PartnerConnectionTest() {
         placeholder="Ex.: Quais são as minhas reservas pendentes?" />
       <p className="text-xs text-muted-foreground">Não introduza códigos, contactos ou credenciais. A pergunta é enviada ao motor de IA configurado para identificar a consulta.</p>
       <Button type="button" size="sm" disabled={busy || !authenticated || !question.trim()} onClick={() => { const message = question.trim(); setQuestion(''); void run('status', 'Resposta operacional', message); }}>Consultar com IA</Button>
+    </div>
+    <div className="space-y-2 border-t border-border pt-3">
+      <Label htmlFor="kiesse-pilot-booking">Simular decisão de uma reserva</Label>
+      <p className="text-xs text-muted-foreground">Verifica a identidade, propriedade, estado e prazo no servidor. Só simulação; não confirma nem recusa reservas.</p>
+      <input id="kiesse-pilot-booking" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" inputMode="numeric" autoComplete="off" maxLength={16} value={bookingId} placeholder="Número da reserva" disabled={busy || !authenticated} onChange={(e) => setBookingId(e.target.value)} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={busy || !authenticated || !validBookingId} onClick={() => void run('status', 'Simular confirmação', undefined, { booking_id: Number(bookingId), decisao: 'confirmar' })}>Simular confirmação</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy || !authenticated || !validBookingId} onClick={() => void run('status', 'Simular recusa', undefined, { booking_id: Number(bookingId), decisao: 'recusar' })}>Simular recusa</Button>
+      </div>
     </div>
     {!authenticated && <p className="text-xs text-muted-foreground">Confirme a identidade no WhatsApp +244 931 795 050 e teste a ligação para desbloquear as consultas.</p>}
     {lines.length > 0 && <div className="space-y-2 rounded-md bg-muted/40 p-3">
