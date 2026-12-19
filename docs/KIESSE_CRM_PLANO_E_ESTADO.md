@@ -5,7 +5,7 @@
 **Sistemas:** crm.mbanji.ao, mbanji.ao, WhatsApp Business API (Meta), ProxyPay/Multicaixa  
 **Repositório CRM:** https://github.com/hjmiguel/wacrm  
 **Documento de referência:** Plano director de centralização da Kiesse no CRM ([PR #9](https://github.com/hjmiguel/wacrm/pull/9)).  
-**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM. Módulo P1.V — Visualizador interactivo Kiesse planeado (por iniciar).
+**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM. Módulo P1.V — Visualizador interactivo Kiesse: P1.V.0 inventariado (só leitura) e P1.V.1 desenhado para aprovação (19/12, 19:55 WAT — secção 5.9); visualizador ainda não desenvolvido nem publicado.
 
 > Este documento distingue código integrado, publicação, activação e validação operacional. Consolida o plano director mantido na PR #9, com as evidências técnicas verificadas em 19/12/2026, e o plano de execução restante revisto na mesma data. Esta revisão é apenas documental: não constitui uma nova auditoria aos servidores nem uma nova execução dos testes reportados, e não autoriza uma mudança de emissor ou uma cobrança real.
 
@@ -330,6 +330,156 @@ Templates adicionais recomendados para P2/P3 (ainda não existem na Meta): resum
 4. Não há filas/departamentos nativos; a atribuição humana é por agente e a pausa da IA depende de `ai_autoreply_disabled` por conversa.
 5. Os fluxos nativos não conseguem chamar a API de reservas da Mbanji (o tipo `http_fetch` existe na base de dados mas não é suportado pelo validador/motor); a pesquisa, criação e pagamento continuam no agente IA/painel.
 
+### 5.9 P1.V.0 — Inventário read-only e P1.V.1 — Desenho técnico do visualizador (19/12/2026, 19:35–19:55 WAT)
+
+**Natureza:** inspecção **100% só de leitura** da `mbanji.ao` (código, configuração não secreta, esquema e contagens) e do receptor do CRM, mais consulta da documentação oficial Meta. Não foram alterados ficheiros, rotas, configuração, `.env` ou base de dados; não houve envios WhatsApp nem chamadas ao ProxyPay. Nenhum valor secreto foi lido ou registado. O visualizador continua **não desenvolvido e não publicado** (`GET /kiesse/cotacao/…` devolve `404`).
+
+#### 5.9.1 Inventário P1.V.0
+
+**Código nativo relevante (`modules/Whatsapp/`)**
+
+| Área | Ficheiros | Observação |
+|---|---|---|
+| Cliente Meta | `Core/WhatsappClient.php` | `API_VERSION = 'v26.0'` (Graph API); fábrica `forChannel('clients'|'partners')`; métodos `sendOfferCarousel`, `sendOfferUrlButton` (interactive `cta_url`), `sendClientReviewButtons`, `sendPartnerButtons` (até 3 respostas), `sendInteractiveList` (até 10 linhas), `sendImage` |
+| Carrossel de ofertas | `Services/Offers/OfferCarousel.php` | Construído e interpretado só para o piloto; ids `koffer\|<details|reserve|photos|site>\|<categoria>\|<id>` |
+| Fotos/lista (apresentação anterior) | `Services/Offers/OfferImageSender.php` | Envia imagens com legenda e lista interactiva quando não há carrossel |
+| Conversão de URLs | `Services/ClientLinkButtons.php` | Extrai URLs do texto e converte em botões (nonce em cache 24 h, cifrado, ligado ao telefone) |
+| Revisão antes de reservar | `Services/ClientBookingReview.php` | Resumo com cotação oficial e botões `kreview:confirm|change|cancel` (nonce, 15 min, uso único) |
+| Adapters | `Services/Offers/{Space,Hotel,Tour,Event,Boat,Car}OfferAdapter.php` (+ `VisaOfferAdapter` fora do âmbito) | Contrato `OfferAdapterInterface`: `search`, `getDetail`, `checkAvailability`, `createBooking` |
+| Cálculo oficial | `Services/Offers/BookingCoreBridge.php` | Executa o `addToCart` oficial do Booking Core; modo `quote()` sem gravação; `withExpectedTotal()` rejeita `KIESSE_PRICE_CHANGED`; bloqueio `KIESSE_SELF_BOOKING` |
+| Reserva via CRM | `Services/CrmClientBookingService.php`, `Controllers/CrmBusinessClientBookingController.php` | `prepare`/`execute`/`payment_status`, ticket cifrado de 180 s, idempotência persistente em `kiesse_crm_booking_idempotency` |
+| Identidade | `Services/Auth/IdentityService.php` | `userForPhone()`; sessão `whatsapp_sessions.identity_confirmed_user_id/identity_confirmed_at` |
+| Espelho CRM | `Services/Crm/KiesseMessageMirror.php`, `app/Console/Commands/KiesseMirrorFlush.php` | Outbox `kiesse_crm_mirror_outbox`; entrega a cada minuto |
+| Rotas | `Routes/web.php`, `Routes/api.php` | Web: `/kiesse/access`, `/kiesse/magic/{token}` (assinado). API: `/api/kiesse/crm/reply`, `…/business/read`, `…/business/decision`, `…/business/client-booking`. Não existe rota de cotação |
+| Orquestração | `Services/AgentTools.php`, `Services/AgentService.php`, `Controllers/WebhookController.php` | Pontos onde o carrossel, a galeria e os botões são enviados e onde os postbacks são lidos |
+
+Alterações recentes no servidor (hora do servidor convertida para WAT): os seis modelos de categoria, `BookingCoreBridge` e `ClientBookingReview` às 18:31; `OfferCarousel` e `AgentTools` às 18:48; `WhatsappClient` às 18:51; `WebhookController` às 19:01; `AgentService` e `ClientLinkButtons` às 19:05. A `mbanji.ao` não está sob controlo de versões Git, pelo que a reconciliação com o GitHub só pode ser feita por comparação de ficheiros/cópias; fica registada como limitação.
+
+**Versão Meta:** envio de mensagens e carrosséis pela Graph API **v26.0**.
+
+**Flags e activações não secretas**
+
+| Nome | Valor observado | Nota |
+|---|---|---|
+| `KIESSE_CRM_BRAIN_ENABLED` | `true` | |
+| `KIESSE_CRM_BUSINESS_ENABLED` | `true` | |
+| `KIESSE_CRM_CLIENT_BOOKING_ENABLED` | `true` | piloto |
+| `KIESSE_CRM_DECISION_ENABLED` | `true` | piloto |
+| `KIESSE_MIRROR_ENABLED` | `true` | espelho |
+| `KIESSE_PARTNER_PILOT_ENABLED` | `true` | |
+| `KIESSE_PARTNER_RESERVATIONS_ENABLED` | `true` | |
+| `KIESSE_LLM_PROVIDER` / `KIESSE_LLM_MODEL` / `KIESSE_LLM_TIMEOUT` | `deepseek` / `deepseek-flash` / `60` | |
+| `WHATSAPP_NEW_USER_ALERT_ENABLED` | `false` | |
+| `KIESSE_QUOTE_VIEWER_ENABLED` | **não existe** | a criar em P1.V.1, `false` por omissão |
+| Ficheiro `storage/app/kiesse-carousel-pilot.enabled` | presente | activa o carrossel de ofertas só para o piloto |
+| Ficheiro `storage/app/kiesse-client-review.enabled` | presente | activa revisão, navegação fotos/site e conversão de URLs só para o piloto |
+
+O piloto está fixado no código (`OfferCarousel::isPilot`), não numa allowlist configurável. Não foram impressos identificadores, telefones, tokens ou segredos.
+
+**Apresentação actual (piloto, canal Clientes)**
+- **Carrossel de resultados:** `interactive.type = carousel`, cartões `type: button` com **2 botões quick_reply** («Ver detalhes», «Pedir reserva»). Entre 2 e 6 cartões; exige foto HTTPS, título e preço positivo; corpo do cartão «título / localização / Desde X Kz» até 160 caracteres. Com menos de 2 ofertas válidas mantém a apresentação anterior (imagens + lista interactiva). Deduplicação por evento de entrada em cache (24 h).
+- **Oferta única:** foto no topo com botões de resposta «Ver fotos», «Ver detalhes» (ou «Ver opções» se houver outros links) e «Pedir reserva».
+- **«Ver fotos»:** galeria via `getGallery(true)` (foto principal + coluna `gallery`), até 6 imagens, em carrossel quick_reply; com 1 imagem usa botões com cabeçalho de imagem.
+- **«Ver detalhes» / links no texto:** `ClientLinkButtons` — 1 URL → interactive `cta_url`; 2–3 URLs → botões de resposta que depois mostram o `cta_url`; 4 ou mais → lista interactiva paginada (8 por página). URLs inválidas ou internas são bloqueadas.
+- **Pedir reserva:** revisão com cotação oficial (`BookingCoreBridge::quote`) e botões Confirmar/Alterar/Cancelar; disponibilidade «por confirmar pelo parceiro».
+- **Espelho:** o carrossel é registado no CRM apenas pelo texto do corpo (sem cartões nem botões).
+
+**Os seis adapters reais**
+
+Cálculo oficial comum: `adapter->createBooking()` → `BookingCoreBridge` → `addToCart` do módulo; em modo cotação (`kiesse_quote_only`, atributo interno do pedido) os seis modelos devolvem `total` e `subtotal` (`total_before_fees`) **antes de gravar**; taxas = `total − subtotal`; valores em AOA. Fotos: `image_id` + `gallery` (CSV), lidas por `BaseModel::getGallery()`.
+
+| Categoria | Adapter / tabela | Pesquisa e disponibilidade | Campos específicos | Publicados (com galeria) |
+|---|---|---|---|---|
+| Alojamentos (`space`) | `SpaceOfferAdapter` / `bc_spaces` | `Space::search`; só `default_state = 1`; `isAvailableInRanges(início, fim)` | intervalo de datas, adultos/crianças, `max_guests` | 93 (93) |
+| Hotéis (`hotel`) | `HotelOfferAdapter` / `bc_hotels` | `Hotel::search`; `getRoomsAvailability` por quarto e unidades | **exige `room_id`**; `rooms[]` com `number_selected`; até 12 quartos no detalhe | 19 (19) |
+| Tours (`tour`) | `TourOfferAdapter` / `bc_tours` | `Tour::search`; `isAvailableInRanges(dia)` | dia único; `guests`; preço por data | 35 (35) |
+| Eventos (`event`) | `EventOfferAdapter` / `bc_events` | `Event::search`; próxima sessão com lugares (`bc_event_dates` ou `event_date`), descontando reservas `unpaid` | o cliente não escolhe data; bilhetes por tipo ou horário; sem capacidade global | 15 (15) |
+| Barcos (`boat`) | `BoatOfferAdapter` / `bc_boats` | `Boat::search`; `isAvailableInRanges(início, fim, tipo, horas, unidades)` | **exige hora de início e duração** (horas ou dias); preço por hora/dia | 55 (55) |
+| Rent-a-Car (`car`) | `CarOfferAdapter` / `bc_cars` | `Car::search`; `isAvailableInRanges(início, fim, unidades)` | intervalo, quantidade; **suportado no WhatsApp, mas não no `CrmClientBookingService`** | 77 (67) |
+
+**Criação do pedido:** no WhatsApp, `AgentTools` → `withExpectedTotal(total cotado)` → `criarPreReserva` → adapter → `BookingCoreBridge`. No CRM, `CrmClientBookingService::prepare/execute`. Em ambos, serviços com aprovação ficam `draft` + pedido de aprovação ao parceiro, sem pagamento antes da aprovação; a auto-reserva é bloqueada dentro da transacção.
+
+**Outbox e receptor CRM**
+- `kiesse_crm_mirror_outbox`: `id`, `event_key` (SHA-256 único), `payload_encrypted`, `attempts`, `available_at`, `claim_token`, `claimed_until`, `delivered_at`, `failed_at`, `last_http_status`, timestamps. 447 registos, todos entregues, 0 falhados, 0 pendentes; o payload é apagado após entrega (fica só o recibo de deduplicação).
+- Contrato actual: apenas `event_type = message` (canal, wamid, telefone, direcção, texto, data, `ai_generated`) e `event_type = status`. Assinatura HMAC `kiesse-native-mirror-v1`.
+- Receptor `POST /api/kiesse/mirror` (`hjmiguel/wacrm`): aceita só `message` e `status`; qualquer outro tipo devolve `422 invalid_event`, que o emissor marca como falha definitiva.
+- Existe `POST /api/kiesse/bookings/sync` (snapshot de reserva: `booking_id`, `role`, `revision`, `approval`, `payment`, `amount_minor`, `has_reference`; upsert por `booking_id`+papel), mas **não foi encontrado emissor na `mbanji.ao`** nem variáveis `KIESSE_BOOKING_SYNC_*` no `.env` da `mbanji.ao`.
+- Conclusão: `quote_viewed`, `quote_expired` e `booking_requested` **não cabem no contrato actual**; exigem extensão versionada (novo `event_type` aceite pelo receptor) ou endpoint próprio. Não devem ser enviados como mensagens de texto, para não poluir a caixa de entrada.
+
+**Contrato Meta — carrossel de mídia com CTA URL** (documentação oficial Cloud API)
+- `interactive.type = carousel`; **2 a 10 cartões**; corpo principal obrigatório (máx. 1024); sem cabeçalho, rodapé ou botões na mensagem principal.
+- Cada cartão: `card_index` a partir de 0; cabeçalho obrigatório de imagem ou vídeo; corpo opcional (máx. 160 caracteres, até 2 quebras de linha).
+- Cada cartão tem **um botão URL** (`type: "cta_url"`, `action.name = "cta_url"`, `parameters.display_text` máx. 20, `parameters.url`) **ou** um ou mais quick_reply; o tipo e número de botões têm de ser iguais em todos os cartões. Não é possível misturar CTA URL e quick_reply no mesmo carrossel — «Ver opção» substitui «Ver detalhes»/«Pedir reserva» no cartão; essas acções passam para a página.
+- O URL abre no navegador predefinido do dispositivo.
+- **Uma opção isolada:** o carrossel exige pelo menos 2 cartões; usar mensagem `interactive` `cta_url` (corpo máx. 1024, `display_text` máx. 20, cabeçalho de imagem opcional), já suportada por `sendOfferUrlButton`.
+
+#### 5.9.2 Desenho técnico P1.V.1 (proposta para aprovação; nada implementado)
+
+**Tabela proposta `kiesse_quote_tokens` (MySQL)**
+
+| Coluna | Tipo | Regra |
+|---|---|---|
+| `id` | BIGINT UNSIGNED PK | |
+| `quote_id` | CHAR(36) UNIQUE | UUID público de correlação (nunca no URL) |
+| `token_hash` | CHAR(64) UNIQUE | SHA-256 do token; o token em claro (32 bytes aleatórios, base64url) só existe no URL enviado |
+| `category` | VARCHAR(16) | `space|hotel|tour|event|boat|car` |
+| `object_id` | BIGINT UNSIGNED | ID da oferta |
+| `object_revision` | VARCHAR(64) | `updated_at`/hash da oferta no momento da emissão |
+| `channel` | VARCHAR(16) | `clients` (Parceiros fora do âmbito inicial) |
+| `contact_hash` | CHAR(64) | HMAC do telefone normalizado; sem PII em claro nem no URL |
+| `user_id` | BIGINT UNSIGNED NULL | utilizador identificado, se já autenticado |
+| `search_params_json` | JSON | datas/horas, ocupação, quarto, unidades, duração |
+| `price_snapshot_json` | JSON | `subtotal`, `taxas`, `total`, `currency = AOA`, `quoted_at`, origem `BookingCoreBridge::quote` |
+| `status` | ENUM | `active|expired|revoked|converted` |
+| `booking_id` | BIGINT UNSIGNED NULL | preenchido só após pedido criado |
+| `expires_at` | DATETIME | emissão + 30 min |
+| `viewed_count` | INT UNSIGNED | 0 por omissão |
+| `first_viewed_at` | DATETIME NULL | |
+| `created_at`, `updated_at` | DATETIME | |
+
+Índices: `token_hash`, `quote_id`, (`contact_hash`, `status`), `expires_at`. Limpeza lógica: marcar `expired`; não apagar recibos.
+
+**Rotas e segurança**
+- `GET /kiesse/cotacao/{token}` — só leitura; valida formato, procura por hash, verifica `status`/`expires_at`, recalcula preço oficial para mostrar; **nunca cria reserva**. Regista `viewed_count`/`first_viewed_at` (única escrita permitida). Token inválido, expirado ou revogado → página neutra «Cotação expirada — Actualizar cotação / Voltar à Kiesse».
+- `POST /kiesse/cotacao/{token}/revalidar` — recalcula disponibilidade e preço oficial; se mudou, mostra o novo total e exige nova confirmação. Não cria reserva.
+- `POST /kiesse/cotacao/{token}/reservar` — **só depois de P0.2**; exige identidade verificada (sessão Mbanji autenticada correspondente ao `contact_hash`, ou confirmação pela Kiesse no WhatsApp), CSRF, limite de pedidos, anti-auto-reserva e idempotência; recalcula o total no servidor (ignora valores do navegador) e cria um único pedido pendente de aprovação. Pagamento/referência continuam só após aprovação do parceiro.
+- Cabeçalhos em todas as respostas: `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`; acrescentar `Disallow: /kiesse/cotacao` ao `robots.txt`. Sem token em logs (registar apenas `quote_id`).
+- Posse do link não autentica nem autoriza escrita; o link não dá acesso a reservas nem a dados de terceiros.
+
+**Bandeira e fallback**
+- `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão + `KIESSE_QUOTE_VIEWER_PILOT_ALLOWLIST` (privada). Activa apenas se a bandeira estiver ligada e o contacto estiver na allowlist.
+- Desligada: mantém exactamente o carrossel actual (quick_reply «Ver detalhes»/«Pedir reserva»), a oferta única actual e a conversão de URLs. Ligada: carrossel com cartões `cta_url` «Ver opção»; uma opção → `cta_url` «Ver opção». Nunca emitir os dois modelos para o mesmo resultado.
+
+**Mapeamento das categorias para a página**
+
+| Categoria | Cotação | Particularidades na página |
+|---|---|---|
+| `space` | `BookingCoreBridge::quote(SpaceOfferAdapter)` | noites, capacidade, check-in/out |
+| `hotel` | idem `HotelOfferAdapter` | quarto escolhido e unidades obrigatórios |
+| `tour` | idem `TourOfferAdapter` | dia único, participantes |
+| `event` | idem `EventOfferAdapter` | mostrar a sessão efectivamente cotada (próxima disponível) e bilhetes |
+| `boat` | idem `BoatOfferAdapter` | hora de início e duração obrigatórias |
+| `car` | idem `CarOfferAdapter` | datas, quantidade; reserva pela página requer alinhar o serviço de reserva (ver pré-requisitos) |
+
+**Integração da reserva:** o `CrmClientBookingService` actual é orientado ao CRM (canal, actor, workspace, `request_id`) e o `prepare` compara com uma **estimativa** (`estimateAmountMinor`), não com a cotação oficial. Proposta: extrair um serviço interno comum (identidade + adapter + `BookingCoreBridge::withExpectedTotal(total oficial revalidado)` + idempotência persistente) usado pelo WhatsApp, pelo CRM e pela página, sem duplicar regras.
+
+**Eventos Outbox → CRM**
+- Novo `event_type = quote_event` (versão 1) no mesmo outbox e com a mesma assinatura: `event_id` (idempotente), `quote_event` ∈ {`quote_viewed`, `quote_expired`, `booking_requested`}, `quote_id`, `booking_id` (nulo excepto em `booking_requested`), `category`, `object_id`, `object_revision`, `channel`, `contact_hash` ou referência de contacto já conhecida, `occurred_at`. Sem token, sem URL, sem PII adicional.
+- `event_key = sha256('quote:' + quote_id + ':' + quote_event [+ ':' + booking_id])`; `quote_viewed` emitido só na primeira visualização.
+- Receptor CRM: aceitar o novo tipo, registar actividade/histórico correlacionado por `quote_id`; `booking_requested` faz upsert do cartão por `booking_id` (mesma chave da projecção de reservas), nunca cria cartão por visualização.
+- Falha do CRM nunca afecta a página nem reenvia mensagens WhatsApp.
+
+**Pré-requisitos e surpresas antes de codificar P1.V.1**
+1. `CrmClientBookingService` e o respectivo controlador aceitam apenas `hotel, space, tour, event, boat` — **`car` não está incluído**, embora o WhatsApp o suporte.
+2. O `prepare` do CRM usa preço estimado; a página deve usar a cotação oficial.
+3. O espelho só aceita `message`/`status`; os eventos de cotação exigem alteração no CRM antes de serem emitidos.
+4. Não há emissor de `bookings/sync` na `mbanji.ao`; confirmar como os pipelines são alimentados hoje antes de ligar `booking_requested`.
+5. Piloto fixado no código e activações por ficheiros em `storage/app`; a nova bandeira deve usar configuração + allowlist.
+6. `mbanji.ao` sem Git: guardar cópia selectiva dos ficheiros antes de qualquer alteração.
+7. 10 Rent-a-Car publicados não têm imagem/galeria: prever alternativa sem imagem (e excluí-los do carrossel, que exige cabeçalho de imagem).
+8. Eventos: a data é escolhida pelo sistema; a página deve mostrar a sessão cotada.
+9. Identidade na página: abrir o link no navegador não prova identidade; definir o mecanismo (sessão Mbanji via link mágico/OTP existente ou confirmação no WhatsApp) antes da escrita.
+
 ### 5.6 Histórico antes da centralização
 
 Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identificação por telefone, autenticação por e-mail, consultas à conta, confirmação/recusa, consultas de anúncios e receitas e gestão limitada de preço/disponibilidade. Worker dedicado, allowlist privada e fila com idempotência. O canal Clientes foi preservado. São capacidades do percurso existente na Mbanji, não prova de que já foram transferidas ao CRM. Verificar funcionalidades equivalentes durante a migração, incluindo boas-vindas após autenticação e redireccionamento para WhatsApp.
@@ -354,7 +504,7 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 | P0.2 — Testes interactivos (botões do painel e do WhatsApp do piloto) | Parcial — pendente de reautenticação do piloto no WhatsApp 050 e de cenário isolado com total positivo |
 | P0.3 — Multicaixa em ProxyPay Sandbox | Gate técnico cumprido (19/12 14:55 WAT — secção 5.5); falta apenas o resumo WhatsApp autorizado no fecho interactivo de P0.2 |
 | P1 — Fluxos e automações CRM | Configurada em rascunho/inactiva (19/12 15:18 WAT — secção 5.8); pendentes canais/caixa de entrada no painel, medição do espelho e ensaio em modo sombra |
-| P1.V — Visualizador interactivo Kiesse | **Planeado (por iniciar)** — ainda não desenvolvido nem publicado |
+| P1.V — Visualizador interactivo Kiesse | P1.V.0 inventário read-only concluído e P1.V.1 desenhado para aprovação (19/12, 19:55 WAT — secção 5.9); visualizador ainda não desenvolvido nem publicado |
 | P2 — Jornada completa de reservas, pagamentos e notificações | Parcial |
 | P3 — Transferência controlada do emissor, consolidação e expansão | Pendente |
 
@@ -453,7 +603,7 @@ Novo pedido → Aguarda decisão → Confirmado ou recusado → Acompanhamento.
 - [x] Observar a Passabot: botão CTA URL em cada cartão do carrossel; no WhatsApp Web o botão apresentou confirmação de abertura e abriu uma página de cotação Passhub com fotos, datas, quartos, tarifas, condições e regresso ao WhatsApp.
 - [x] Confirmar a possibilidade de usar um botão URL por cartão em carrossel de mídia, em alternativa a botões de resposta; consultar contrato Meta/provider antes de implementar.
 - [x] Baseline Mbanji (testes reportados em 19/12): seis categorias com cotações positivas e fotografias; confirmação de alojamento validada em transacção revertida (subtotal 240.000 Kz + taxas 300 Kz = 240.300 Kz); imagem no topo, botões de detalhes/fotos/reserva e galeria de seis imagens recebidos no piloto. Conversão de URLs em CTA/listas: 11/11 testes isolados, seis categorias, menu de quatro destinos aceite pela Meta. O clique real nesse menu ainda não foi validado. Sem pagamento real; funcionalidades nativas mantidas no piloto.
-- [ ] Reconciliar código nativo publicado com GitHub e CRM; inventariar flags, versão Meta, formato dos carrosséis e adapter de cada categoria.
+- [x] Reconciliar código nativo publicado com GitHub e CRM; inventariar flags, versão Meta, formato dos carrosséis e adapter de cada categoria. *(Inventário read-only concluído em 19/12/2026, 19:35–19:55 WAT — secção 5.9; limitação: a mbanji.ao não está sob Git, reconciliação por comparação de ficheiros.)*
 
 #### P1.V.1 — Arquitectura e cotação segura
 
@@ -472,7 +622,7 @@ flowchart TD
   V -->|"Voltar à Kiesse"| W
 ```
 
-- [ ] Criar rota própria responsiva, por exemplo **/kiesse/cotacao/{token}** em mbanji.ao (URL proposta, não publicada). O backend é fonte de verdade; o visualizador não duplica regras de negócio.
+- [ ] *(Desenho técnico elaborado para aprovação em 19/12/2026 — secção 5.9.2; implementação pendente.)* Criar rota própria responsiva, por exemplo **/kiesse/cotacao/{token}** em mbanji.ao (URL proposta, não publicada). O backend é fonte de verdade; o visualizador não duplica regras de negócio.
 - [ ] Gerar token aleatório de alta entropia com TTL inicial proposto de 30 minutos, sem telefone, e-mail, identidade, OTP ou preço no endereço. Guardar referência cifrada/hasheada, com revogação e escopo de leitura. Não transformar a posse do link em autenticação ou permissão de escrita; confirmar identidade antes de reservar.
 - [ ] Guardar categoria, ID e revisão da oferta, datas/horas, ocupação, unidades/quarto, contexto do canal e snapshot de preço. Revalidar no backend; se expirado, apresentar «Actualizar cotação» ou voltar à Kiesse, sem operações automáticas.
 - [ ] Usar HTTPS, política de não indexação, no-referrer, controlo de acesso, limitação de pedidos, protecção contra CSRF e manipulação de valores. Não incluir dados sensíveis nas URLs ou logs. Links não devem permitir consultar reservas ou dados de terceiros.
@@ -737,6 +887,7 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 **Controlo de alterações (19/12/2026):**
 
 - Revisão P1 (commit [e63f9c1f](https://github.com/hjmiguel/wacrm/commit/e63f9c1f96fdcf51a3fad62435bd120f74cfb95b)): registo da configuração P1 em rascunho (secção 5.8).
+- Revisão P1.V.0/P1.V.1: acrescentada a secção 5.9 com o inventário read-only (código, versão Meta v26.0, flags não secretas, apresentação actual, seis adapters, outbox/receptor CRM e contrato Meta de carrossel com CTA URL) e o desenho técnico proposto de P1.V.1 (tabela, rotas, segurança, bandeira, mapeamento e eventos). Sem desenvolvimento, publicação ou alteração de produção.
 - Revisão P1.V: acrescentado o módulo **P1.V — Visualizador interactivo Kiesse** (P1.V.0 a P1.V.4) com visualizador, seis categorias, segurança, eventos, testes, publicação por bandeira e reversão, e actualizada a tabela de estado da secção 6. Trata-se de análise e plano, não de desenvolvimento nem publicação do visualizador. As evidências já concluídas (P0.1, P0.2 técnico, P0.3 em sandbox e P1 em rascunho) foram integralmente preservadas.
 
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
