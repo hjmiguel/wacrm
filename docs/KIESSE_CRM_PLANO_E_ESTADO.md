@@ -5,7 +5,7 @@
 **Sistemas:** crm.mbanji.ao, mbanji.ao, WhatsApp Business API (Meta), ProxyPay/Multicaixa  
 **Repositório CRM:** https://github.com/hjmiguel/wacrm  
 **Documento de referência:** Plano director de centralização da Kiesse no CRM ([PR #9](https://github.com/hjmiguel/wacrm/pull/9)).  
-**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM. Módulo P1.V — Visualizador interactivo Kiesse: P1.V.0 inventariado (só leitura) e P1.V.1 desenhado para aprovação (19/12, 19:55 WAT — secção 5.9); visualizador ainda não desenvolvido nem publicado.
+**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM. Módulo P1.V — Visualizador interactivo Kiesse: P1.V.0 inventariado (só leitura) e P1.V.1 desenhado para aprovação (19/12, 19:38 WAT — secção 5.9); visualizador ainda não desenvolvido nem publicado.
 
 > Este documento distingue código integrado, publicação, activação e validação operacional. Consolida o plano director mantido na PR #9, com as evidências técnicas verificadas em 19/12/2026, e o plano de execução restante revisto na mesma data. Esta revisão é apenas documental: não constitui uma nova auditoria aos servidores nem uma nova execução dos testes reportados, e não autoriza uma mudança de emissor ou uma cobrança real.
 
@@ -330,7 +330,7 @@ Templates adicionais recomendados para P2/P3 (ainda não existem na Meta): resum
 4. Não há filas/departamentos nativos; a atribuição humana é por agente e a pausa da IA depende de `ai_autoreply_disabled` por conversa.
 5. Os fluxos nativos não conseguem chamar a API de reservas da Mbanji (o tipo `http_fetch` existe na base de dados mas não é suportado pelo validador/motor); a pesquisa, criação e pagamento continuam no agente IA/painel.
 
-### 5.9 P1.V.0 — Inventário read-only e P1.V.1 — Desenho técnico do visualizador (19/12/2026, 19:35–19:55 WAT)
+### 5.9 P1.V.0 — Inventário read-only e P1.V.1 — Desenho técnico do visualizador (19/12/2026, 19:35–19:38 WAT)
 
 **Natureza:** inspecção **100% só de leitura** da `mbanji.ao` (código, configuração não secreta, esquema e contagens) e do receptor do CRM, mais consulta da documentação oficial Meta. Não foram alterados ficheiros, rotas, configuração, `.env` ou base de dados; não houve envios WhatsApp nem chamadas ao ProxyPay. Nenhum valor secreto foi lido ou registado. O visualizador continua **não desenvolvido e não publicado** (`GET /kiesse/cotacao/…` devolve `404`).
 
@@ -504,7 +504,7 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 | P0.2 — Testes interactivos (botões do painel e do WhatsApp do piloto) | Parcial — pendente de reautenticação do piloto no WhatsApp 050 e de cenário isolado com total positivo |
 | P0.3 — Multicaixa em ProxyPay Sandbox | Gate técnico cumprido (19/12 14:55 WAT — secção 5.5); falta apenas o resumo WhatsApp autorizado no fecho interactivo de P0.2 |
 | P1 — Fluxos e automações CRM | Configurada em rascunho/inactiva (19/12 15:18 WAT — secção 5.8); pendentes canais/caixa de entrada no painel, medição do espelho e ensaio em modo sombra |
-| P1.V — Visualizador interactivo Kiesse | P1.V.0 inventário read-only concluído e P1.V.1 desenhado para aprovação (19/12, 19:55 WAT — secção 5.9); visualizador ainda não desenvolvido nem publicado |
+| P1.V — Visualizador interactivo Kiesse | P1.V.0 inventário read-only concluído e P1.V.1 desenhado para aprovação (19/12, 19:38 WAT — secção 5.9); visualizador ainda não desenvolvido nem publicado |
 | P2 — Jornada completa de reservas, pagamentos e notificações | Parcial |
 | P3 — Transferência controlada do emissor, consolidação e expansão | Pendente |
 
@@ -603,7 +603,7 @@ Novo pedido → Aguarda decisão → Confirmado ou recusado → Acompanhamento.
 - [x] Observar a Passabot: botão CTA URL em cada cartão do carrossel; no WhatsApp Web o botão apresentou confirmação de abertura e abriu uma página de cotação Passhub com fotos, datas, quartos, tarifas, condições e regresso ao WhatsApp.
 - [x] Confirmar a possibilidade de usar um botão URL por cartão em carrossel de mídia, em alternativa a botões de resposta; consultar contrato Meta/provider antes de implementar.
 - [x] Baseline Mbanji (testes reportados em 19/12): seis categorias com cotações positivas e fotografias; confirmação de alojamento validada em transacção revertida (subtotal 240.000 Kz + taxas 300 Kz = 240.300 Kz); imagem no topo, botões de detalhes/fotos/reserva e galeria de seis imagens recebidos no piloto. Conversão de URLs em CTA/listas: 11/11 testes isolados, seis categorias, menu de quatro destinos aceite pela Meta. O clique real nesse menu ainda não foi validado. Sem pagamento real; funcionalidades nativas mantidas no piloto.
-- [x] Reconciliar código nativo publicado com GitHub e CRM; inventariar flags, versão Meta, formato dos carrosséis e adapter de cada categoria. *(Inventário read-only concluído em 19/12/2026, 19:35–19:55 WAT — secção 5.9; limitação: a mbanji.ao não está sob Git, reconciliação por comparação de ficheiros.)*
+- [x] Reconciliar código nativo publicado com GitHub e CRM; inventariar flags, versão Meta, formato dos carrosséis e adapter de cada categoria. *(Inventário read-only concluído em 19/12/2026, 19:35–19:38 WAT — secção 5.9; limitação: a mbanji.ao não está sob Git, reconciliação por comparação de ficheiros.)*
 
 #### P1.V.1 — Arquitectura e cotação segura
 
