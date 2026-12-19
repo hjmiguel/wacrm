@@ -86,11 +86,13 @@ export async function POST(request: Request) {
       const admin = await requireRole('admin')
       const mirror = mirrorConfig()
       const bridge = loadKiesseBridgeConfig()
+      // Preview scope is independent from the live bridge allowlist. Never add
+      // a mirrored channel to KIESSE_BRAIN_PHONE_NUMBER_IDS just to test search.
       const channel = process.env.KIESSE_CLIENTS_CATALOG_PREVIEW_PHONE_NUMBER_ID ?? ''
       if (admin.accountId !== accountId || admin.userId !== userId ||
           !mirror || mirror.accountId !== accountId || !mirror.phoneNumberIds.includes(channel) ||
           !bridge || bridge.url !== 'https://mbanji.ao/api/kiesse/crm/reply' ||
-          bridge.secret.length < 32 || !bridge.phoneNumberIds.has(channel)) {
+          bridge.secret.length < 32 || !/^\d{5,32}$/.test(channel)) {
         return NextResponse.json({ error: 'Pré-visualização do catálogo indisponível.' }, { status: 503 })
       }
       const { data: channelRow, error: channelError } = await supabaseAdmin()
