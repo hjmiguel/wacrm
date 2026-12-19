@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { Bot, Sparkles, Settings2, BarChart3 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiPlayground } from '@/components/agents/ai-playground';
+import { KiesseClientBookingPanel } from '@/components/agents/kiesse-client-booking-panel';
 import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
 import { useAuth } from '@/hooks/use-auth';
@@ -310,6 +311,7 @@ export default function AgentsPage() {
 
           <TabsContent value="playground" className="mt-4 space-y-4">
             {activeProfile === 'parceiros' && canViewUsage && <PartnerConnectionTest key={accountId ?? 'no-account'} />}
+            {activeProfile === 'clientes' && canViewUsage && <KiesseClientBookingPanel key={accountId ?? 'no-account'} />}
             {activeProfile === 'parceiros' && <p className="text-xs text-muted-foreground">A conversa abaixo é exclusivamente de simulação; use a ligação operacional acima para dados reais do piloto.</p>}
             <AiPlayground key={`${accountId ?? 'no-account'}:${activeProfile ?? 'general'}`} profile={activeProfile} onGoToSetup={() => setTab('setup')} />
           </TabsContent>
@@ -328,6 +330,7 @@ export default function AgentsPage() {
                       disabled={!canViewUsage || savingProfile !== null}
                       onChange={(e) => setDrafts((old) => ({ ...old, [agent.profile_key]: e.target.value }))} />
                     {agent.profile_key === 'parceiros' && canViewUsage && <PartnerConnectionTest key={accountId ?? 'no-account'} />}
+                    {agent.profile_key === 'clientes' && canViewUsage && <KiesseClientBookingPanel key={accountId ?? 'no-account'} />}
                     <div className="flex flex-wrap gap-2">
                       <Button type="button" disabled={!canViewUsage || savingProfile !== null || !drafts[agent.profile_key]?.trim() || drafts[agent.profile_key]?.trim() === agent.instructions}
                         onClick={() => void saveProfile(agent)}>{savingProfile === agent.profile_key ? 'A guardar…' : `Guardar ${agent.display_name}`}</Button>
