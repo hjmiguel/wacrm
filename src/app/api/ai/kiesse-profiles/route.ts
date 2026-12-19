@@ -106,6 +106,7 @@ export async function POST(request: Request) {
     const raw = await request.text()
     let query: PilotQuery = 'status'
     let message: string | null = null
+    let preview: { booking_id: number; decisao: 'confirmar' | 'recusar' } | null = null
     if (raw) {
       let body: Record<string, unknown> | null = null
       try { body = record(JSON.parse(raw)) } catch { /* invalid JSON */ }
@@ -113,6 +114,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Consulta inválida' }, { status: 400, headers })
       if (typeof body.query === 'string' && PILOT_QUERIES.includes(body.query as PilotQuery)) {
         query = body.query as PilotQuery
+      } else if (record(body.preview)) {
+        const candidate = record(body.preview)!
+        if (Object.keys(candidate).length !== 2 || typeof candidate.booking_id !== 'number' || !Number.isSafeInteger(candidate.booking_id) || candidate.booking_id <= 0 || (candidate.decisao !== 'confirmar' && candidate.decisao !== 'recusar')) return NextResponse.json({ error: 'Simulação inválida' }, { status: 400, headers })
+        preview = { booking_id: candidate.booking_id, decisao: candidate.decisao }
       } else if (typeof body.message === 'string' && body.message.trim().length > 0 && body.message.length <= 400) {
         // No identifiers or codes are needed for any supported query.
         if (/\d{4,}|@|https?:|senha|password|palavra.passe|token|c[oó]digo/i.test(body.message))
@@ -142,8 +147,21 @@ export async function POST(request: Request) {
     const auth = await readKiesseBusiness({ phoneNumberId, phone, operation: 'partner.auth_status', args: {} })
     if (!auth.ok) return result(auth.reason)
     if (typeof auth.result.autenticado !== 'boolean') return result('unavailable')
-    if (query === 'status' && !message) return result('connected', auth.result.autenticado)
+    if (query === 'status' && !message && !preview) return result('connected', auth.result.autenticado)
     if (!auth.result.autenticado) return result('authentication_required', false)
+    if (preview) {
+      // Explicit preview only: no action, no execution token and no AI involvement.
+      if (!Array.isArray(health.result.operations) || !health.result.operations.includes('partner.bookings.decision_preview')) return result('preview_unavailable', true)
+      const response = await readKiesseBusiness({ phoneNumberId, phone, operation: 'partner.bookings.decision_preview', args: preview })
+      if (!response.ok) return result(response.reason)
+      const data = response.result
+      if (data.simulado !== true || typeof data.preparado !== 'boolean') return result('unavailable')
+      if (!data.preparado) return result('connected', true, ['Simulação: a reserva não está elegível ou não pertence a esta conta. Nenhuma alteração efectuada.'])
+      const booking = record(data.reserva)
+      if (!booking || booking.booking_id !== preview.booking_id || data.decisao !== preview.decisao) return result('unavailable')
+      const lines = summarize('pendentes', { reservas: [booking] })
+      return lines ? result('connected', true, [`Simulação de ${preview.decisao}: elegível neste momento.`, ...lines, 'Nenhuma reserva alterada. Nenhum pagamento ou WhatsApp enviado.']) : result('unavailable')
+    }
     if (message) {
       // The AI only selects a fixed intent. It never sees returned business
       // data, credentials, identity or conversation history. No free-form
