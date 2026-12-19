@@ -5,7 +5,7 @@
 **Sistemas:** crm.mbanji.ao, mbanji.ao, WhatsApp Business API (Meta), ProxyPay/Multicaixa  
 **Repositório CRM:** https://github.com/hjmiguel/wacrm  
 **Documento de referência:** Plano director de centralização da Kiesse no CRM ([PR #9](https://github.com/hjmiguel/wacrm/pull/9)).  
-**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM. Módulo P1.V — Visualizador interactivo Kiesse: P1.V.0 inventariado (só leitura) e P1.V.1 desenhado para aprovação (19/12, 19:38 WAT — secção 5.9); visualizador ainda não desenvolvido nem publicado.
+**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM. Módulo P1.V — Visualizador interactivo Kiesse: P1.V.0 inventariado (secção 5.9) e P1.V.1 + P1.V.2 implementados e validados em isolamento na mbanji.ao em modo estritamente só de leitura (sem botão de reserva nem ícone/logo WhatsApp) com `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão (19/12, 20:30–20:36 WAT — secção 5.10).
 
 > Este documento distingue código integrado, publicação, activação e validação operacional. Consolida o plano director mantido na PR #9, com as evidências técnicas verificadas em 19/12/2026, e o plano de execução restante revisto na mesma data. Esta revisão é apenas documental: não constitui uma nova auditoria aos servidores nem uma nova execução dos testes reportados, e não autoriza uma mudança de emissor ou uma cobrança real.
 
@@ -19,7 +19,7 @@ Os dois agentes Kiesse têm perfis independentes no CRM. O catálogo real, as co
 
 A aprovação e a recusa foram testadas directamente pela API de decisão com reservas internas de valor zero, sem efeitos financeiros, e a sincronização do pipeline Parceiros está validada com três reservas internas. A sincronização efectiva do pipeline Clientes após uma nova reserva permanece por validar, tal como os botões do painel do CRM. Falta ainda exercitar os botões do painel, criar uma reserva elegível com montante positivo em ambiente controlado, validar a referência Multicaixa em sandbox e concluir a transferência exclusiva da gestão dos dois canais para o CRM.
 
-Foi ainda planeado, a 19/12/2026, o novo módulo **P1.V — Visualizador interactivo Kiesse** (cotação própria em mbanji.ao aberta por CTA URL «Ver opção» em cada cartão do carrossel WhatsApp), ainda não desenvolvido nem publicado (secção 6).
+Foi ainda implementado e validado em isolamento, a 19/12/2026 (20:30–20:36 WAT, secção 5.10), o visualizador estritamente só de leitura **P1.V.1 + P1.V.2** (`/kiesse/cotacao/{token}` na `mbanji.ao`, sem botão de reserva nem logo/botão clicável do WhatsApp, por decisão de produto), mantido com a bandeira `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão e sem alterar o carrossel nativo em produção.
 
 **Decisão operacional:** manter os canais nativos existentes durante o desenvolvimento, com o CRM em espelhamento e os comandos de negócio limitados ao piloto. Não activar um segundo emissor, nem executar pagamentos de produção para testar.
 
@@ -480,6 +480,50 @@ Cálculo oficial comum: `adapter->createBooking()` → `BookingCoreBridge` → `
 8. Eventos: a data é escolhida pelo sistema; a página deve mostrar a sessão cotada.
 9. Identidade na página: abrir o link no navegador não prova identidade; definir o mecanismo (sessão Mbanji via link mágico/OTP existente ou confirmação no WhatsApp) antes da escrita.
 
+### 5.10 P1.V.1 e P1.V.2 — Implementação e validação isolada do visualizador read-only (19/12/2026, 20:30–20:36 WAT)
+
+**Escopo e decisões de produto aprovadas (19/12/2026, 20:28 WAT):**
+
+1. **Visualizador estritamente informativo (só leitura, zero transacções):** a rota `GET /kiesse/cotacao/{token}` serve exclusivamente para apresentar fotografias reais, galeria, localização, características, condições e valor oficial em AOA calculado pelo servidor. Por decisão explícita de produto, **não inclui botão de reserva/checkout/pagamento**, **não expõe rota `POST .../reservar`** e **não inclui logo, ícone ou botão clicável do WhatsApp** (layout standalone limpo sem widgets flutuantes do site).
+2. **Fluxo de reserva directa no site `mbanji.ao`:** quando o cliente inicia uma reserva no site, o sistema deve solicitar acesso/autenticação e, após a criação do pedido, enviar notificação para o WhatsApp com os dados do pedido e a indicação de que aguarda confirmação do proprietário *(a implementar em intervenção dedicada)*.
+3. **Pontos técnicos aprovados para próximas entregas:** unificar `CrmClientBookingService` (incluindo Rent-a-Car e cálculo oficial via `BookingCoreBridge`), evoluir o receptor de espelho do CRM para aceitar eventos `quote_event` e manter backup selectivo prévio em todas as alterações à `mbanji.ao`.
+4. **Isolamento e bandeira:** `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão; carrossel nativo de produção 100% intacto; zero mensagens enviadas.
+
+**Backup selectivo pré-alteração:**
+
+- Arquivo `backup-mbanji-pre-p1v-20261219.tar.gz` (230 KB) criado no servidor e arquivado localmente antes de qualquer escrita, contendo `modules/Whatsapp/`, `routes/`, `config/` e `public_html/robots.txt`.
+- Cópias de segurança `.bak-20261219-p1v` criadas para `modules/Whatsapp/Routes/web.php` e `public_html/robots.txt`.
+
+**Artefactos implementados na `mbanji.ao` (todos validados com `php -l`, 0 erros):**
+
+- **Base de dados:** migration `database/migrations/2026_12_19_203000_create_kiesse_quote_tokens_table.php` aplicada isoladamente (`19,87 ms`): tabela `kiesse_quote_tokens` com `quote_id` (UUID único), `token_hash` (SHA-256 único), `category`, `object_id`, `object_revision`, `channel`, `contact_hash` (HMAC-SHA256 com `APP_KEY`), `user_id`, `search_params_json`, `price_snapshot_json`, `status` (`active|expired|revoked|converted`), `booking_id`, `expires_at`, `viewed_count`, `first_viewed_at`, `timestamps` e índices em `(status, expires_at)` e `(category, object_id)`.
+- **Configuração:** `config/kiesse_quote_viewer.php` com `enabled=false` (`KIESSE_QUOTE_VIEWER_ENABLED`), `ttl_minutes=30`, `pilot_allowlist=[]` e `rate_limit_per_minute=30`.
+- **Serviço:** `modules/Whatsapp/Services/KiesseQuoteTokenService.php` (`issue`, `resolve`, `buildViewModel`, `revoke`): gera token opaco de 32 bytes em base64url (43 caracteres, sem PII), compara `token_hash` em tempo constante (`hash_equals`), e calcula cotações oficiais via os 6 adapters reais (`Space`, `Hotel`, `Tour`, `Event`, `Boat`, `Car`) + `BookingCoreBridge::quote()` em modo só-leitura (sem gravar em `bc_bookings`).
+- **Controlador e rotas:** `modules/Whatsapp/Controllers/KiesseQuoteViewerController.php` e `modules/Whatsapp/Routes/web.php` com apenas 2 rotas:
+  - `GET /kiesse/cotacao/{token}` (`throttle:30,1`)
+  - `POST /kiesse/cotacao/{token}/revalidar` (CSRF + `throttle:15,1`, apenas recalcula disponibilidade/preço oficial)
+  - Cabeçalhos obrigatórios em todas as respostas: `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store, no-cache, must-revalidate, private`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`.
+- **Views standalone mobile-first:** `modules/Whatsapp/Views/quote-viewer.blade.php` e `modules/Whatsapp/Views/quote-viewer-status.blade.php` com identidade visual Mbanji/Kiesse, galeria interactiva com swipe e fallback SVG elegante para anúncios sem fotos, tabela de valor oficial em AOA (subtotal + taxas = total), botão discreto «Actualizar cotação» e nota informativa de rodapé — sem herdar o layout do site, garantindo zero widgets flutuantes, zero logo/link WhatsApp e zero botões de reserva.
+- **SEO/Privacidade:** `public_html/robots.txt` actualizado com `Disallow: /kiesse/cotacao`.
+
+**Evidências da validação isolada (19/12/2026, 20:35–20:36 WAT):**
+
+| Categoria | Oferta (ID) | Subtotal oficial | Taxas | Total oficial | GET HTTP | Cabeçalhos segurança | Elementos proibidos (`wa.me`, WhatsApp, reserva, checkout) |
+|---|---|---:|---:|---:|---|---|---|
+| `space` | #13 | 900.000,00 AOA | 300,00 AOA | 900.300,00 AOA | `200` | OK | Nenhum (OK) |
+| `hotel` | #18 | 100.000,00 AOA | 100,00 AOA | 100.100,00 AOA | `200` | OK | Nenhum (OK) |
+| `tour` | #17 | 260.000,00 AOA | 100,00 AOA | 260.100,00 AOA | `200` | OK | Nenhum (OK) |
+| `event` | #148 | 34.176,00 AOA | 100,00 AOA | 34.276,00 AOA | `200` | OK | Nenhum (OK) |
+| `boat` | #14 | 500.000,00 AOA | 0,00 AOA | 500.000,00 AOA | `200` | OK | Nenhum (OK) |
+| `car` | #15 | 105.000,00 AOA | 300,00 AOA | 105.300,00 AOA | `200` | OK | Nenhum (OK) |
+
+- **Protecção de dados na BD:** nos 6 testes, token bruto (43 chars) e contacto não aparecem em claro na tabela (`token_hash = SHA-256` verificado).
+- **Fallback sem fotografias:** renderização validada com lista vazia de fotos (`gallery-fallback` Mbanji apresentado correctamente).
+- **Revalidação (`POST /kiesse/cotacao/{token}/revalidar`):** validada com cookie + CSRF real (`HTTP 200`, `ok: true`, `price_changed: false`, total `900.300 AOA`), sem criar reservas.
+- **Inexistência de rota transaccional:** `POST /kiesse/cotacao/{token}/reservar` devolveu `HTTP 405`.
+- **Estados de erro e revogação:** token adulterado → `HTTP 404` (`noindex, nofollow`); token expirado → `HTTP 410` e actualizado para `status=expired` na BD; token revogado via `revoke()` → `HTTP 410`.
+- **Limpeza e integridade final:** 7/7 tokens de teste removidos (`kiesse_quote_tokens = 0` linhas), `bc_bookings = 109` (inalterado), `bc_booking_payments = 15` (inalterado), `https://mbanji.ao/robots.txt` contém `Disallow: /kiesse/cotacao`, `https://mbanji.ao` `HTTP 200`, `https://crm.mbanji.ao/api/health` `HTTP 200`, `KIESSE_QUOTE_VIEWER_ENABLED=false`.
+
 ### 5.6 Histórico antes da centralização
 
 Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identificação por telefone, autenticação por e-mail, consultas à conta, confirmação/recusa, consultas de anúncios e receitas e gestão limitada de preço/disponibilidade. Worker dedicado, allowlist privada e fila com idempotência. O canal Clientes foi preservado. São capacidades do percurso existente na Mbanji, não prova de que já foram transferidas ao CRM. Verificar funcionalidades equivalentes durante a migração, incluindo boas-vindas após autenticação e redireccionamento para WhatsApp.
@@ -504,7 +548,7 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 | P0.2 — Testes interactivos (botões do painel e do WhatsApp do piloto) | Parcial — pendente de reautenticação do piloto no WhatsApp 050 e de cenário isolado com total positivo |
 | P0.3 — Multicaixa em ProxyPay Sandbox | Gate técnico cumprido (19/12 14:55 WAT — secção 5.5); falta apenas o resumo WhatsApp autorizado no fecho interactivo de P0.2 |
 | P1 — Fluxos e automações CRM | Configurada em rascunho/inactiva (19/12 15:18 WAT — secção 5.8); pendentes canais/caixa de entrada no painel, medição do espelho e ensaio em modo sombra |
-| P1.V — Visualizador interactivo Kiesse | P1.V.0 inventário read-only concluído e P1.V.1 desenhado para aprovação (19/12, 19:38 WAT — secção 5.9); visualizador ainda não desenvolvido nem publicado |
+| P1.V — Visualizador interactivo Kiesse | P1.V.0 concluído (secção 5.9) e P1.V.1 + P1.V.2 (read-only, sem botão de reserva nem logo WhatsApp) implementados e validados em isolamento na mbanji.ao com `KIESSE_QUOTE_VIEWER_ENABLED=false` (19/12, 20:36 WAT — secção 5.10); pendentes activação em carrossel piloto, eventos CRM (`quote_event`) e fluxo do site |
 | P2 — Jornada completa de reservas, pagamentos e notificações | Parcial |
 | P3 — Transferência controlada do emissor, consolidação e expansão | Pendente |
 
@@ -594,7 +638,7 @@ Novo pedido → Aguarda decisão → Confirmado ou recusado → Acompanhamento.
 
 ### P1.V — Visualizador interactivo Kiesse (novo módulo; fases 4–5)
 
-**Estado:** **Planeado (por iniciar)** — planeado em 19/12/2026, após análise funcional da Passabot. O visualizador próprio ainda não foi desenvolvido nem publicado. Não substitui os gates P0 nem autoriza o cutover dos canais. A preparação read-only (P1.V.0–P1.V.2) pode decorrer em paralelo com a P1 já configurada em rascunho; a escrita exige a conclusão do P0.2 (testes interactivos ainda pendentes) e os pagamentos exigem o P0.3, cujo gate técnico já foi validado em ProxyPay Sandbox (secção 5.5).
+**Estado:** **P1.V.0, P1.V.1 e P1.V.2 concluídos em modo estritamente só de leitura (19/12/2026, 20:36 WAT — secção 5.10)**, com `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão e carrossel nativo intacto. Por decisão de produto aprovada em 19/12 (20:28 WAT), o visualizador é exclusivamente informativo (sem botão de reserva e sem ícone/logo clicável do WhatsApp). Não substitui os gates P0 nem autoriza o cutover dos canais.
 
 **Decisão de produto:** o WhatsApp permanece o canal principal. Um toque em «Ver opção» num cartão abre uma cotação da Mbanji, sem pedir novamente os dados da pesquisa nem enviar uma segunda mensagem só para fornecer o link. A interface será original, com identidade visual Mbanji/Kiesse, optimizada para telemóvel, sem copiar a interface ou os conteúdos da Passabot.
 
@@ -622,16 +666,16 @@ flowchart TD
   V -->|"Voltar à Kiesse"| W
 ```
 
-- [ ] *(Desenho técnico elaborado para aprovação em 19/12/2026 — secção 5.9.2; implementação pendente.)* Criar rota própria responsiva, por exemplo **/kiesse/cotacao/{token}** em mbanji.ao (URL proposta, não publicada). O backend é fonte de verdade; o visualizador não duplica regras de negócio.
-- [ ] Gerar token aleatório de alta entropia com TTL inicial proposto de 30 minutos, sem telefone, e-mail, identidade, OTP ou preço no endereço. Guardar referência cifrada/hasheada, com revogação e escopo de leitura. Não transformar a posse do link em autenticação ou permissão de escrita; confirmar identidade antes de reservar.
-- [ ] Guardar categoria, ID e revisão da oferta, datas/horas, ocupação, unidades/quarto, contexto do canal e snapshot de preço. Revalidar no backend; se expirado, apresentar «Actualizar cotação» ou voltar à Kiesse, sem operações automáticas.
-- [ ] Usar HTTPS, política de não indexação, no-referrer, controlo de acesso, limitação de pedidos, protecção contra CSRF e manipulação de valores. Não incluir dados sensíveis nas URLs ou logs. Links não devem permitir consultar reservas ou dados de terceiros.
-- [ ] Reutilizar contratos de disponibilidade, preços e taxas existentes nos seis adapters; não usar números estimados como totais exactos.
+- [x] Criar rota própria responsiva **/kiesse/cotacao/{token}** em `mbanji.ao`, estritamente só de leitura (sem rota `/reservar` nem duplicação de regras de negócio). *(Implementado e validado em 19/12, 20:36 WAT — secção 5.10.)*
+- [x] Gerar token aleatório de 32 bytes (43 chars base64url, TTL 30 min), sem PII no endereço; guardar apenas `token_hash` (SHA-256) e `contact_hash` (HMAC-SHA256), com revogação e escopo estritamente de leitura. *(Implementado e validado em 19/12, 20:36 WAT — secção 5.10.)*
+- [x] Guardar categoria, ID e revisão da oferta, parâmetros de pesquisa, canal e snapshot oficial de preço; revalidação via `POST /kiesse/cotacao/{token}/revalidar` (CSRF + rate limit) e páginas limpas `404`/`410` para tokens inválidos, revogados ou expirados. *(Implementado e validado em 19/12, 20:36 WAT — secção 5.10.)*
+- [x] Aplicar HTTPS, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store, private`, `X-Content-Type-Options: nosniff`, `robots.txt` (`Disallow: /kiesse/cotacao`), rate limit (`30/min` GET, `15/min` POST) e CSRF. *(Implementado e validado em 19/12, 20:36 WAT — secção 5.10.)*
+- [x] Reutilizar os 6 adapters oficiais + `BookingCoreBridge::quote()` em modo só-leitura (subtotal + taxas = total oficial em AOA). *(Validado nas 6/6 categorias em 19/12, 20:36 WAT — secção 5.10.)*
 
 #### P1.V.2 — Experiência visual e seis categorias
 
-- [ ] Cabeçalho com fotografia verdadeira do anúncio; galeria, nome, localização e características verificadas. Só mostrar avaliações e comodidades realmente disponíveis; sem conteúdo de terceiros inventado.
-- [ ] Mostrar datas, ocupação, preço base, taxa de serviço, outros custos aplicáveis e total em AOA/Kz, de acordo com o motor oficial. Mostrar disponibilidade por confirmar quando exigida.
+- [x] Cabeçalho com fotografia real do anúncio, galeria interactiva com fallback visual Mbanji para anúncios sem fotos, localização, características, comodidades e condições reais da BD. *(Implementado e validado em 19/12, 20:36 WAT — secção 5.10.)*
+- [x] Apresentar datas/horas, ocupação/unidades/quarto/duração/sessão e detalhe oficial em AOA (subtotal + taxas = total oficial) sem botões de reserva nem logo clicável do WhatsApp. *(Implementado e validado em 19/12, 20:36 WAT — secção 5.10.)*
 - [ ] Acções: «Ver fotos», «Pedir reserva» e «Voltar à Kiesse». Não imprimir URLs; usar botões com destino validado. Não pedir a mesma informação já recolhida no WhatsApp. CTA URL directo por cartão; uma opção isolada usa uma mensagem com CTA URL; manter a apresentação anterior como fallback de configuração, sem emitir os dois modelos simultaneamente.
 - [ ] Alojamentos: noites, capacidade, check-in/out, fotos, regras; hotéis: tipos de quarto, unidades, ocupação, condições e tarifas; tours: datas, duração, ponto de encontro e capacidade; eventos: sessão, data e bilhetes; barcos: duração, dia/hora, passageiros e condições; Rent-a-Car: datas, local, categoria e quantidade. Regras e campos devem corresponder ao catálogo real.
 - [ ] Validar iOS/Android (navegador interno quando suportado), WhatsApp Web e desktop. A abertura dentro da aplicação depende do cliente/dispositivo; não prometer capacidade de forçar um webview.
@@ -864,7 +908,7 @@ A PR #13 está integrada e publicada em `crm.mbanji.ao`, activa apenas para o pi
 4. ~~Configurar ProxyPay Sandbox dedicado quando a credencial estiver disponível.~~ *(Concluído em 19/12, 14:55 WAT — entidade temporária `30037` validada em isolamento total, secção 5.5.)*
 5. Validar referência única após aprovação, callback e sincronização efectiva nos pipelines Clientes e Parceiros.
 6. Actualizar a PR #9 com evidências, ~~consolidar os fluxos nativos em rascunho (P1)~~ *(configuração P1 em rascunho concluída em 19/12, 15:18 WAT — secção 5.8)* e definir a janela autorizada de cutover 050.
-7. Iniciar P1.V.0–P1.V.2 (visualizador read-only em paralelo com a conclusão da P1); concluir identidade, pedido idempotente e integração do CRM antes de activar a escrita do visualizador no piloto (a escrita exige P0.2; os pagamentos exigem P0.3, já validado em sandbox).
+7. ~~Iniciar P1.V.0–P1.V.2 (visualizador read-only)~~ *(concluído e validado em isolamento em 19/12, 20:36 WAT com `KIESSE_QUOTE_VIEWER_ENABLED=false`, em modo estritamente só de leitura sem botão de reserva nem logo WhatsApp — secção 5.10)*; avançar para unificação do `CrmClientBookingService` (incluindo Rent-a-Car + cotação oficial), suporte a `quote_event` no receptor do CRM e notificação WhatsApp nas reservas do site `mbanji.ao`.
 8. Só depois considerar a migração do 501 e expansão para todos os parceiros.
 
 Em paralelo, completar as configurações nativas e a reconciliação de eventos sem envio (P1). Manter o 501, o 050 e a operação actual até que os critérios sejam cumpridos.
@@ -885,6 +929,8 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 - [Documentação de carrossel de mídia — 360dialog](https://docs.360dialog.com/docs/messaging/message-types/interactive/media-carousel): contrato de referência para CTA URL; conferir a versão Meta antes da implementação.
 
 **Controlo de alterações (19/12/2026):**
+
+- Revisão P1.V.1/P1.V.2 (19/12, 20:36 WAT): acrescentada a secção 5.10 com as decisões de produto aprovadas pela gestão (visualizador estritamente só de leitura sem botão de reserva nem logo/ícone clicável do WhatsApp; reservas no site exigindo acesso e notificando no WhatsApp que aguardam confirmação do proprietário), a implementação publicada na `mbanji.ao` com `KIESSE_QUOTE_VIEWER_ENABLED=false`, o backup selectivo e os resultados da validação isolada nas 6 categorias com limpeza final da BD.
 
 - Revisão P1 (commit [e63f9c1f](https://github.com/hjmiguel/wacrm/commit/e63f9c1f96fdcf51a3fad62435bd120f74cfb95b)): registo da configuração P1 em rascunho (secção 5.8).
 - Revisão P1.V.0/P1.V.1: acrescentada a secção 5.9 com o inventário read-only (código, versão Meta v26.0, flags não secretas, apresentação actual, seis adapters, outbox/receptor CRM e contrato Meta de carrossel com CTA URL) e o desenho técnico proposto de P1.V.1 (tabela, rotas, segurança, bandeira, mapeamento e eventos). Sem desenvolvimento, publicação ou alteração de produção.
