@@ -25,6 +25,72 @@ interface KiesseAgentProfile {
   mode: 'test';
 }
 
+function LiveDecisionPanel({ authenticated, busy: readBusy }: { authenticated: boolean; busy: boolean }) {
+  const [enabled, setEnabled] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [booking, setBooking] = useState('')
+  const [status, setStatus] = useState('')
+  const [pending, setPending] = useState<{ ticket: string; booking_id: number; decision: 'confirmar' | 'recusar'; lines: string[] } | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    void fetch('/api/ai/kiesse-decisions', { cache: 'no-store' }).then(r => r.json()).then(d => { if (!cancelled) setEnabled(d.enabled === true) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+  useEffect(() => {
+    if (!authenticated) { setPending(null); setBooking('') }
+  }, [authenticated])
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setTimeout(() => { setPending(null); setStatus('A confirmação expirou. Consulte a reserva antes de preparar outra.') }, 180_000)
+    return () => window.clearTimeout(timer)
+  }, [pending])
+  const canPrepare = authenticated && !busy && !readBusy && /^[1-9]\d*$/.test(booking) && Number.isSafeInteger(Number(booking))
+  async function request(action: 'prepare' | 'execute', args: Record<string, unknown>) {
+    const response = await fetch('/api/ai/kiesse-decisions', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, args }) })
+    return response.json()
+  }
+  async function prepare(decision: 'confirmar' | 'recusar') {
+    if (!canPrepare || pending) return
+    setBusy(true); setStatus('')
+    try {
+      const d = await request('prepare', { booking_id: Number(booking), decision })
+      if (d.state === 'prepared' && typeof d.ticket === 'string' && d.booking_id === Number(booking) && d.decision === decision && Array.isArray(d.lines) && d.lines.every((l: unknown) => typeof l === 'string')) {
+        setPending({ ticket: d.ticket, booking_id: d.booking_id, decision, lines: d.lines })
+      } else setStatus(d.state === 'authentication_required' ? 'Sessão expirada. Autentique-se novamente.' : 'Não foi possível preparar a decisão. Consulte o estado da reserva.')
+    } catch { setStatus('Não foi possível preparar a decisão.') } finally { setBusy(false) }
+  }
+  async function execute() {
+    if (!pending || !authenticated || busy || readBusy) return
+    const p = pending; setPending(null); setBusy(true); setStatus('')
+    try {
+      const d = await request('execute', { ticket: p.ticket, confirmed: true })
+      if (d.state === 'decided' && d.booking_id === p.booking_id && d.decision === (p.decision === 'confirmar' ? 'approved' : 'rejected')) setStatus('Decisão registada na Mbanji. As notificações seguem o circuito existente.')
+      else setStatus('Não foi possível confirmar o resultado. Consulte o estado da reserva antes de tentar outra operação.')
+    } catch { setStatus('Resultado incerto. Consulte o estado da reserva; não repita o pedido.') } finally { setBusy(false) }
+  }
+  if (!enabled) return null
+  return <section className="space-y-2 rounded-md border border-border p-3" aria-label="Decisão efectiva do piloto">
+    <h4 className="font-semibold text-sm">Decisão efectiva — piloto</h4>
+    <p className="text-xs text-muted-foreground">Altera uma reserva na Mbanji. A confirmação final é obrigatória; o CRM não envia notificações directamente.</p>
+    <Label htmlFor="kiesse-real-booking">Número da reserva</Label>
+    <input id="kiesse-real-booking" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" inputMode="numeric" maxLength={16} value={booking} disabled={!authenticated || busy || readBusy || !!pending} onChange={e => setBooking(e.target.value)} />
+    {!pending && <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" size="sm" disabled={!canPrepare} onClick={() => void prepare('confirmar')}>Preparar confirmação</Button>
+      <Button type="button" variant="outline" size="sm" disabled={!canPrepare} onClick={() => void prepare('recusar')}>Preparar recusa</Button>
+    </div>}
+    {pending && <div className="space-y-2 rounded border border-border p-3">
+      <p className="font-semibold text-sm">Reserva #{pending.booking_id} — {pending.decision === 'confirmar' ? 'Confirmar disponibilidade' : 'Recusar disponibilidade'}</p>
+      {pending.lines.map((line,i) => <p key={i} className="text-sm">{line}</p>)}
+      <p className="text-xs text-muted-foreground">Esta decisão é real. Após confirmação, o fluxo comercial existente poderá gerar referência e notificações. Válida por três minutos.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant={pending.decision === 'recusar' ? 'destructive' : 'default'} disabled={!authenticated || busy || readBusy} onClick={() => void execute()}>{pending.decision === 'confirmar' ? 'Confirmar efectivamente' : 'Recusar efectivamente'}</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => setPending(null)}>Cancelar</Button>
+      </div>
+    </div>}
+    {status && <p role="status" className="text-sm">{status}</p>}
+  </section>
+}
+
 function PartnerConnectionTest() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -105,6 +171,7 @@ function PartnerConnectionTest() {
         <Button type="button" variant="outline" size="sm" disabled={busy || !authenticated || !validBookingId} onClick={() => void run('status', 'Simular recusa', undefined, { booking_id: Number(bookingId), decisao: 'recusar' })}>Simular recusa</Button>
       </div>
     </div>
+    <LiveDecisionPanel authenticated={authenticated} busy={busy} />
     {!authenticated && <p className="text-xs text-muted-foreground">Confirme a identidade no WhatsApp +244 931 795 050 e teste a ligação para desbloquear as consultas.</p>}
     {lines.length > 0 && <div className="space-y-2 rounded-md bg-muted/40 p-3">
       <div className="flex items-center justify-between gap-2">
