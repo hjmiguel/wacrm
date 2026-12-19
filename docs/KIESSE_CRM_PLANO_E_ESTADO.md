@@ -5,7 +5,7 @@
 **Sistemas:** crm.mbanji.ao, mbanji.ao, WhatsApp Business API (Meta), ProxyPay/Multicaixa  
 **Repositório CRM:** https://github.com/hjmiguel/wacrm  
 **Documento de referência:** Plano director de centralização da Kiesse no CRM ([PR #9](https://github.com/hjmiguel/wacrm/pull/9)).  
-**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir.
+**Estado global:** integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM.
 
 > Este documento distingue código integrado, publicação, activação e validação operacional. Consolida o plano director mantido na PR #9, com as evidências técnicas verificadas em 19/12/2026, e o plano de execução restante revisto na mesma data. Esta revisão é apenas documental: não constitui uma nova auditoria aos servidores nem uma nova execução dos testes reportados, e não autoriza uma mudança de emissor ou uma cobrança real.
 
@@ -128,10 +128,10 @@ Não se atribui percentagem artificial de conclusão: os gates de segurança e o
 | Contactos, campos e tags | Disponíveis | Usar perfis verificados e etiquetas, nunca como substituto de autorização. |
 | Pipelines | Configurados | Sincronizar exclusivamente por evento autenticado e identificador de reserva. |
 | Moeda | AOA padrão | Preservar histórico sem converter negócios antigos indevidamente. |
-| Fluxos | Por consolidar | Construir no editor nativo, em rascunho. |
-| Automações | Por concluir | Activar progressivamente, após desactivar regra concorrente. |
+| Fluxos | Configurados em rascunho (P1, 19/12) | 6 fluxos no workspace Mbanji, todos em rascunho (4 novos P1 + 2 anteriores da Fase 4); validação do editor com 0 erros. Não activar antes do cutover. |
+| Automações | Configuradas inactivas (P1, 19/12) | 8 automações, todas inactivas (6 novas P1 + 2 anteriores de triagem); sem passos de envio. Activar progressivamente, após desactivar regra concorrente. |
 | Disparos | Por integrar | Usar apenas templates autorizados, consentimento e escopo validado. |
-| Templates | Por sincronizar | Verificar aprovação Meta; último estado conhecido de `kiesse_partner_new_booking`: PENDING em 17/12. |
+| Templates | Sincronizados localmente (P1, 19/12) | 39 templates aprovados registados em `message_templates` (38 da WABA Clientes + `kiesse_partner_new_booking` da WABA Parceiros, aprovado/UTILITY/pt_PT). O botão de sincronização do CRM depende de `whatsapp_config`, mantido vazio; registo feito por escrita local equivalente. |
 | Operadores | Por validar integralmente | Transferência interrompe respostas automáticas até devolução explícita. |
 
 ## 5. Evidência técnica e última publicação
@@ -276,6 +276,58 @@ Execução completa e isolada da bateria **P0.3** contra a API **ProxyPay Sandbo
 - **Sincronização nos dois pipelines do CRM (`sync_kiesse_booking` em Supabase live, `p_test_mode=true`, `amount_minor=1500000`, `BEGIN ... ROLLBACK`):** bloqueio confirmado de `has_reference=true` em `pending` e `paid` com `amount_minor=0`; pipeline **Kiesse Clientes — Reservas** transitou `pending` (`Aguarda confirmação do parceiro`) → `approved+ref` (`Aprovada — aguarda pagamento`) → `paid` (`Paga — reserva confirmada`) → replay `duplicate` (`1` cartão); pipeline **Kiesse Parceiros — Operações** transitou `Aguarda decisão` → `Disponibilidade aprovada` → replay `duplicate` (`1` cartão).
 - **Integridade pós-teste confirmada:** `g_proxypay_enable=1`, `g_proxypay_entity_id=11367`, `g_proxypay_sandbox` vazio e `g_proxypay_sandbox_api_key` vazio inalterados; `bc_bookings=106`, `bc_booking_payments=15`, `kiesse_crm_booking_idempotency=0`, `jobs=0`; `https://mbanji.ao/` e `https://crm.mbanji.ao/api/health` (`v0.8.0`) em `HTTP 200`. Zero cobranças reais e zero notificações a terceiros.
 
+### 5.8 P1 — Fluxos, automações, templates e atendimento humano em rascunho (19/12/2026, 15:15 WAT)
+
+Configuração da **P1** no workspace Mbanji do CRM, pedida a 19/12 às 15:12 WAT, mantendo tudo em rascunho/inactivo, sem alterar código, deploy ou `.env` de `mbanji.ao` e `crm.mbanji.ao`, sem tocar no ProxyPay e sem enviar mensagens. Backup pré-P1 das tabelas do workspace guardado antes de qualquer escrita.
+
+**Fluxos nativos (`flows` / `flow_nodes`) — 4 novos, todos `status='draft'`, gatilho `manual` (não arrancam por mensagens recebidas):**
+
+| Fluxo | Nós | Conteúdo |
+|---|---|---|
+| Kiesse Clientes — Boas-vindas e Triagem | 8 | Etiqueta `Kiesse Clientes`; boas-vindas formais; botões *Pesquisar e reservar* / *Consultar reserva* / *Atendimento humano*; encaminhamento (`handoff`) ao agente IA Kiesse Clientes. |
+| Kiesse Clientes — Descoberta, Pedido de Reserva e Pagamento | 23 | Recolha de destino, datas e hóspedes; lista de continuação (ver opções / já escolhi / corrigir / atendimento humano); dupla confirmação explícita antes do pedido; espera pelo parceiro; decisão interna em modo sombra; resumo + referência Multicaixa só após aprovação; pagamento confirmado; recusa/expiração com alternativas e sem cobrança. |
+| Kiesse Parceiros — Boas-vindas e Autenticação | 11 | Etiqueta `Kiesse Parceiros`; boas-vindas; verificação de sessão (variável `sessao_valida`); pedido de e-mail e autenticação pelo percurso nativo Mbanji (OTP nunca guardado no CRM); menu só depois de confirmado (pedidos, disponibilidade/preços, receitas, atendimento humano); encaminhamento ao agente IA Kiesse Parceiros. |
+| Kiesse Parceiros — Aprovação/Recusa de Reserva e Operação | 14 | Alerta de novo pedido; detalhes; aprovar com dupla confirmação; recusa com motivo e confirmação; aviso de pagamento confirmado; atendimento humano. |
+
+Os 2 fluxos anteriores da Fase 4 (*Kiesse Clientes — Triagem e reservas* e *Kiesse Parceiros — Autenticação e operações*) foram mantidos sem alterações, também em rascunho.
+
+**Automações nativas (`automations` / `automation_steps`) — 6 novas, todas `is_active=false`, gatilho `tag_added`, sem passos de envio (`send_message`/`send_template`) para não duplicar notificações da Mbanji:**
+
+| Automação | Gatilho (etiqueta) | Passos | Pipeline / estágio de referência |
+|---|---|---|---|
+| Kiesse — Nova reserva pendente (alerta parceiro) | `Aprovação Pendente` | Condição `SLA Alerta` presente → remover `SLA Alerta`. Alerta preparado: `kiesse_partner_new_booking`. | Clientes: *Aguarda confirmação do parceiro*; Parceiros: *Aguarda decisão* |
+| Kiesse — Reserva aprovada (resumo e referência Multicaixa) | `Aguarda Multicaixa` | Remover `Aprovação Pendente` e `SLA Alerta`. Envio preparado: resumo + referência (base `kiesse_availability_customer_approved`). | Clientes: *Aprovada — aguarda pagamento*; Parceiros: *Disponibilidade aprovada* |
+| Kiesse — Alerta SLA aprovação parceiro | `Aprovação Pendente` | Esperar 12 h (prazo a confirmar) → se ainda `Aprovação Pendente`, aplicar `SLA Alerta`. Lembrete preparado: `kiesse_availability_partner_reminder`. | Clientes: *Aguarda confirmação do parceiro*; Parceiros: *Aguarda decisão* |
+| Kiesse — Pagamento Multicaixa confirmado | `Pago` | Remover `Aguarda Multicaixa`, `Aprovação Pendente`, `SLA Alerta`. Confirmações preparadas: `payment_confirmed` (cliente) e `host_payment_confirmed` (parceiro). | Clientes: *Paga — reserva confirmada* |
+| Kiesse — Reserva recusada ou expirada | `Recusada/Expirada` | Remover `Aprovação Pendente`, `Aguarda Multicaixa`, `SLA Alerta`. Resposta preparada: `kiesse_availability_customer_rejected` / `kiesse_availability_customer_expired`. | Clientes: *Recusada ou expirada*; Parceiros: *Disponibilidade recusada* |
+| Kiesse — Escalonamento para atendimento humano | `Atendimento humano` | Aplicar `Prioridade Humana`; atribuir a conversa ao administrador do workspace (único membro). | Parceiros: *Atendimento humano / resolvido* |
+
+As 2 automações anteriores de triagem continuam inactivas e inalteradas. Os IDs reais dos pipelines e estágios estão registados na descrição de cada automação.
+
+**Templates Meta (leitura na Graph API v22.0 → registo local em `message_templates`):** WABA Clientes com 39 templates (38 aprovados, 1 rejeitado — `events_week_item`); WABA Parceiros com 1 template, `kiesse_partner_new_booking` (aprovado, UTILITY, pt_PT). Registados no workspace Mbanji os 39 aprovados (27 Utility pt_PT, 1 Utility en_US, 10 Marketing pt_PT, 1 Authentication pt_PT), com o mesmo mapeamento de campos da rota de sincronização do CRM. `whatsapp_config` permaneceu com 0 linhas.
+
+Templates adicionais recomendados para P2/P3 (ainda não existem na Meta): resumo + referência Multicaixa ao cliente com entidade, referência, montante e prazo (o aprovado `kiesse_availability_customer_approved` só indica link de pagamento); lembrete/expiração ao parceiro na WABA Parceiros (`kiesse_availability_partner_reminder` e `kiesse_availability_partner_expired` estão apenas na WABA Clientes); aviso ao parceiro de pagamento confirmado na WABA Parceiros. Atenção: `host_booking_created` (WABA Clientes) afirma que a referência Multicaixa é enviada na criação da reserva, o que contraria a regra de aprovação obrigatória — não usar no novo fluxo.
+
+**Atendimento humano / caixa de entrada:**
+- Etiquetas: 8 novas (`Kiesse Clientes`, `Kiesse Parceiros`, `Aprovação Pendente`, `Aguarda Multicaixa`, `Pago`, `Recusada/Expirada`, `SLA Alerta`, `Prioridade Humana`), total 11 com as 3 existentes (`Clientes 501`, `Parceiros 050`, `Atendimento humano`).
+- Respostas rápidas: 11 novas, formais, em português, total 14 com as 3 existentes. Contactos de apoio indicados: `comercial@mbanji.ao` e `+244 976 098 504`.
+- Não existem tabelas nativas de departamentos, filas ou SLA; o prazo de resposta do workspace (`reply_target_minutes=5`) não foi alterado. As 4 conversas do workspace continuam com `ai_autoreply_disabled=true`.
+
+**Validação (19/12, 15:18 WAT):**
+- Validador do próprio CRM (`validateFlowForActivation`, código de `main` `a1b12c77`): 6/6 fluxos com 0 erros e 0 avisos.
+- Validadores `validateTriggerForActivation` + `validateStepsForActivation`: 8/8 automações com 0 problemas; ramos `yes` das condições correctamente ligados.
+- Integridade referencial: 0 referências a etiquetas inexistentes (fluxos, passos e gatilhos), 0 passos órfãos, agente atribuído é membro do workspace.
+- 0 fluxos fora de rascunho; 0 automações activas; `flow_runs=0`, `automation_logs=0`, `automation_pending_executions=0`, `broadcasts=0`, `webhook_endpoints=0`.
+- `whatsapp_config` no workspace Mbanji: 0 linhas. Conversas, negócios, pipelines, estágios, projecções e configuração IA iguais ao backup pré-P1.
+- `https://mbanji.ao/`, `https://crm.mbanji.ao/api/health` e `https://crm.mbanji.ao/login` em `HTTP 200`. Zero mensagens enviadas.
+
+**Lacunas de código identificadas (não alteradas; requerem decisão antes da P3):**
+1. As automações nativas não têm gatilho por mudança de estágio/negócio nem por eventos de reserva; os eventos `booking.*` / `payment.*` só chegam aos pipelines via `sync_kiesse_booking`. Na P1, as automações usam `tag_added`, pelo que alguém (fluxo, operador ou integração futura) tem de aplicar a etiqueta correspondente.
+2. Não há gatilho temporal periódico efectivo para lembretes (`time_based` existe no editor, mas o cron só retoma esperas); o SLA foi modelado com `wait` após `tag_added`.
+3. A sincronização de templates do CRM lê credenciais de `whatsapp_config`; com o workspace sem ligação directa, a sincronização pelo painel não funciona e o catálogo local não distingue a WABA de origem.
+4. Não há filas/departamentos nativos; a atribuição humana é por agente e a pausa da IA depende de `ai_autoreply_disabled` por conversa.
+5. Os fluxos nativos não conseguem chamar a API de reservas da Mbanji (o tipo `http_fetch` existe na base de dados mas não é suportado pelo validador/motor); a pesquisa, criação e pagamento continuam no agente IA/painel.
+
 ### 5.6 Histórico antes da centralização
 
 Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identificação por telefone, autenticação por e-mail, consultas à conta, confirmação/recusa, consultas de anúncios e receitas e gestão limitada de preço/disponibilidade. Worker dedicado, allowlist privada e fila com idempotência. O canal Clientes foi preservado. São capacidades do percurso existente na Mbanji, não prova de que já foram transferidas ao CRM. Verificar funcionalidades equivalentes durante a migração, incluindo boas-vindas após autenticação e redireccionamento para WhatsApp.
@@ -339,6 +391,8 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 - [ ] Medir cobertura do espelho, latência, falhas, histórico em falta, filas pendentes, duplicados, atendimento humano e reconciliação. Definir alarmes e responsáveis.
 
 Criar e validar tudo em rascunho inicialmente.
+
+*(19/12, 15:18 WAT — configuração em rascunho concluída, secção 5.8: 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates aprovados registados, 8 etiquetas e 11 respostas rápidas novas. Continuam pendentes: configuração dos canais/caixa de entrada no painel, medição do espelho e ensaio em modo sombra.)*
 
 | Fluxo/automação | Gatilho | Condição e acção |
 |---|---|---|
@@ -571,7 +625,7 @@ A PR #13 está integrada e publicada em `crm.mbanji.ao`, activa apenas para o pi
 3. Validar os botões de criação, confirmação e recusa; replays e concorrência.
 4. ~~Configurar ProxyPay Sandbox dedicado quando a credencial estiver disponível.~~ *(Concluído em 19/12, 14:55 WAT — entidade temporária `30037` validada em isolamento total, secção 5.5.)*
 5. Validar referência única após aprovação, callback e sincronização efectiva nos pipelines Clientes e Parceiros.
-6. Actualizar a PR #9 com evidências, consolidar os fluxos nativos em rascunho (P1) e definir a janela autorizada de cutover 050.
+6. Actualizar a PR #9 com evidências, ~~consolidar os fluxos nativos em rascunho (P1)~~ *(configuração P1 em rascunho concluída em 19/12, 15:18 WAT — secção 5.8)* e definir a janela autorizada de cutover 050.
 7. Só depois considerar a migração do 501 e expansão para todos os parceiros.
 
 Em paralelo, completar as configurações nativas e a reconciliação de eventos sem envio (P1). Manter o 501, o 050 e a operação actual até que os critérios sejam cumpridos.
