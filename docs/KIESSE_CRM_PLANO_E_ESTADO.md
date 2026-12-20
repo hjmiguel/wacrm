@@ -1089,6 +1089,18 @@ Para cada reserva: número real, serviço, datas, pessoas, total Kz, estado de a
 | Cartões do pipeline / replay de evento | Um cartão por reserva, papel e ambiente; estado actual correcto. |
 | Rollback 050/501 | Continuidade sem duplo emissor, perda de dados ou referência órfã; legado reactivado apenas após confirmação de que o CRM parou de emitir; histórico preservado. |
 
+### Critério de aceitação permanente — CONFIGURAÇÃO PRIMEIRO (definido pela gestão a 20/12/2026, 14:50 WAT)
+
+Aplica-se a todos os trabalhos Mbanji/CRM, sem excepção:
+
+1. **Inventário prévio:** antes de desenvolver, inventariar as funcionalidades e parâmetros existentes nos painéis da aplicação, por agente/canal (Clientes 501, Parceiros 050) e por workspace.
+2. **Configurar antes de programar:** utilizar os parâmetros existentes por configuração na própria aplicação sempre que satisfaçam a necessidade.
+3. **Desenvolver só lacunas:** escrever código apenas para lacunas que não possam ser resolvidas por configuração, evitando hardcoding de números, regras e destinos e evitando duplicar funcionalidades existentes.
+4. **Parâmetros editáveis nas novas funcionalidades:** disponibilizar no painel parâmetros editáveis apropriados, com validação, permissões e auditoria.
+5. **Registo obrigatório por tarefa:** documentar o que foi configurado, onde, e o que exigiu desenvolvimento, com a respectiva justificação.
+
+Este critério é verificado em cada entrega, juntamente com a manutenção de P3 desactivado e testes restritos ao piloto.
+
 ### Registo de cada teste
 
 Guardar data WAT, ambiente, versão/commit, cenário, identificador sanitizado da reserva/evento, resultado esperado/observado, estado antes/depois, mensagens/reservas/pagamentos criados, evidência de auditoria e responsável pela aprovação. Nunca guardar credenciais nem dados de identificação desnecessários.
@@ -1193,6 +1205,8 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 
 - Revisão 5.18 (20/12/2026, 14:20 WAT): registados os resultados interactivos PASS do piloto (14:06–14:10 WAT: baseline `050`/`501`, pausa exclusiva `501`, isolamento `050`, retoma `501`, sem duplicados nestes fluxos), a auditoria de logs/BD à anomalia do Inbox confirmando `0` alterações de handoff ou envios fora do piloto, e a preparação isolada de 2 reservas sintéticas pendentes de decisão a `0 Kz` (`#1000127` para aprovar e `#1000128` para recusar, `object_id=133` `draft`, `customer_id=180 != vendor_id=7`, `0` mensagens enviadas); mantidos bloqueio sandbox ProxyPay `30037` (sem chave) e P3/automações desactivados (secção 5.18).
 
+- Revisão 5.20 (20/12/2026, 15:00 WAT): registado «CONFIGURAÇÃO PRIMEIRO» como critério de aceitação permanente (secção 8) e acrescentada a secção 5.20 com o inventário dos painéis mbanji.ao e CRM, a confirmação de que o destino 504 ainda não é configurável na interface (chave sem campo visível, sem validação nem auditoria, partilhada com alertas de comprovativos), o alinhamento do serviço para ler o parâmetro do painel antes do .env sem número hardcoded, os testes 27/27 PASS e a integridade preservada, com a notificação 504 desligada.
+
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
 
 ### 5.19 Implementação da notificação única de encaminhamento comercial (canal comercial 504) — 20/12/2026 (WAT)
@@ -1215,3 +1229,47 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
   - **CRM:** não publicado em produção (`main` intacto em `f9a6f234`); basta não fazer merge ou apagar a branch `kiesse/commercial-handoff-notify`.
   - **`mbanji.ao`:** desactivação imediata via `KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED=false` (já desligado por omissão); rollback total de ficheiros via cópia dos backups `.bak-20261220-handoff504` ou `git revert 2f3e866`.
 - **Integridade preservada:** registos sintéticos de teste `#1000127` (`approval_id=41`) e `#1000128` (`approval_id=42`) intactos e `pending`; `P3` DESACTIVADO; `0/8` automações activas; `mbanji.ao` único emissor Meta; ProxyPay produção intacto; backup Supabase preservado; health checks `HTTP 200`.
+
+### 5.20 CONFIGURAÇÃO PRIMEIRO aplicada ao encaminhamento comercial 504 — 20/12/2026 (15:00 WAT)
+
+**Âmbito:** inventário read-only dos painéis mbanji.ao e crm.mbanji.ao (antes de qualquer edição), alinhamento do destino comercial 504 com o parâmetro do painel, e registo do critério permanente «CONFIGURAÇÃO PRIMEIRO» na secção 8. A notificação comercial 504 continua **desligada**.
+
+#### Inventário do painel mbanji.ao (módulo WhatsApp/Kiesse)
+
+- **Ecrã:** Admin → Settings → Whatsapp Settings (rota admin/module/core/settings/index/whatsapp, vista modules/Whatsapp/Views/admin/settings/whatsapp.blade.php, chaves em modules/Whatsapp/SettingClass.php). Parâmetros existentes (globais, sem separação por canal/agente): credenciais Meta (token, phone number id, app secret, verify token) e ambiente WHATSAPP_MODE (só leitura); Instagram (kiesse_instagram_enabled, kiesse_instagram_handoff_template); modelo IA (provider/modelo principal e de fallback, system prompt com arquivo de versões em kiesse_prompt_versions, preços por milhão de tokens); voz/TTS (activação, voz OpenAI, provider TTS, ElevenLabs); templates aprovados (OTP, follow-up, boas-vindas) e kiesse_welcome_enabled; STT; visão (kiesse_vision_enabled, modelo); konekta_whatsapp (número do botão wa.me).
+- **whatsapp_handoff_number:** está na lista de chaves gravadas do SettingClass (linha 50), mas **não existe campo de input na vista** (0 ocorrências). O valor actual em core_settings está **vazio** (última actualização 23/10/2026).
+- **Risco de gravação:** SettingsController@store grava todas as chaves do grupo e usa vazio quando a chave não vem no pedido; por isso, guardar a página «Whatsapp Settings» reescreve whatsapp_handoff_number com vazio.
+- **Consumo em produção:** whatsapp_handoff_number é lido hoje pelo alerta de imagens/comprovativos para revisão (PaymentProofNotifier, template kiesse_handoff_alert, com fallback por email) e pelo comando whatsapp:retry-proof-alerts. Alterar o valor teria efeito imediato nesses alertas.
+- **Permissões e auditoria:** acesso protegido pela permissão setting_update; não existe validação de formato do número nem registo de auditoria das alterações de settings (o hook AFTER_SETTING_SAVED só actualiza o estilo activo).
+- **Por canal (Clientes 501 / Parceiros 050):** os parâmetros por canal (phone number id do 050, WABA, piloto Parceiros, templates Parceiros, flags do agente) estão em .env/config/kiesse_channels.php, fora do painel. Os parâmetros da notificação comercial 504 (KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED, destino, allowlist piloto, template) também estão apenas em .env/config/kiesse_commercial_handoff.php.
+- **Hardcoding pré-existente:** a ferramenta Parceiros contactar_equipa_mbanji devolve o número comercial escrito directamente no código (KiessePartnerTools).
+
+#### Inventário do painel crm.mbanji.ao (branch kiesse/commercial-handoff-notify, d9a3caf9)
+
+- **Settings** (/settings): Overview, Profile, Security, Appearance, WhatsApp (phone number id, WABA id, tokens, webhook), Templates, Quick replies, Inbox (tempo de resposta), Fields & tags, Deals & currency, Team members, API keys.
+- **Agents** (/agents): configuração IA por conta (ai_configs: provider, modelo, prompt, auto-reply, handoff_agent_id = membro da equipa para onde transferir, escrita só por admin+); perfis Kiesse clientes e parceiros em modo teste (kiesse_agent_profiles), onde só as instruções são editáveis por admin (conta, identidade, telefone e modo são imutáveis).
+- **Nenhum parâmetro de destino comercial/telefone de encaminhamento** existe no painel do CRM, nem por workspace nem por canal.
+- **Hardcoding no CRM:** src/lib/kiesse/commercial-handoff.ts define DEFAULT_COMMERCIAL_HANDOFF_PHONE/DEFAULT_COMMERCIAL_HANDOFF_DISPLAY com o número 504 (usado como valor por omissão na mensagem ao cliente); src/lib/kiesse/native-mirror.ts usa esse default quando o evento não traz target_phone; a migração 082 (não aplicada) usa coalesce(p_target_phone, número 504). O CRM apenas regista o evento e não envia mensagens; o destino efectivo é decidido na mbanji.ao.
+
+#### O destino 504 é configurável na interface?
+
+- **Não, hoje não é configurável na interface.** Na mbanji.ao a chave whatsapp_handoff_number existe mas não tem campo visível, não tem validação, não tem auditoria e é partilhada com os alertas de comprovativos. No CRM não existe qualquer campo.
+- **Lacuna exacta:** (a) falta um campo visível no painel; (b) falta validação E.164 no formulário; (c) falta auditoria (quem alterou, quando, valor anterior/novo); (d) falta separação por finalidade — o mesmo valor serve os alertas de comprovativos, pelo que reutilizá-lo para o destino comercial mistura dois fluxos; (e) falta configuração por canal (501/050) se vier a ser necessária; (f) a flag de activação e a allowlist piloto estão só em .env.
+- **Proposta para decisão (não implementada):** criar um parâmetro dedicado no painel «Whatsapp Settings» (por exemplo kiesse_commercial_handoff_target, opcionalmente por canal), com validação E.164, permissão setting_update e registo de auditoria, lido antes de whatsapp_handoff_number. Requer aprovação da gestão antes de qualquer alteração de UI.
+
+#### Configurado vs. desenvolvido
+
+| Tipo | Item | Onde | Justificação |
+|---|---|---|---|
+| Configurado | Nada alterado em core_settings | Painel mbanji.ao | whatsapp_handoff_number é lido em produção pelos alertas de comprovativos; não é comprovadamente inerte. Continua vazio. |
+| Configurado | KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED=false mantido | .env da mbanji.ao | Restrição: não activar a notificação geral. |
+| Desenvolvido | Destino resolvido por ordem: override explícito → setting_item('whatsapp_handoff_number') → .env KIESSE_COMMERCIAL_HANDOFF_TARGET_PHONE → nenhum | modules/Whatsapp/Services/Crm/KiesseCommercialHandoffService.php | Remover o hardcoding do 504 e dar prioridade ao parâmetro do painel (Configuração Primeiro). |
+| Desenvolvido | Validação E.164 (8–15 dígitos, sem zero inicial; aceita +, espaços, hífenes e listas separadas por vírgula) | Mesmo serviço | Evitar destinos inválidos. |
+| Desenvolvido | Removido o número por omissão no código | Mesmo serviço e config/kiesse_commercial_handoff.php | Sem hardcoding; se nada estiver configurado, não há envio (target_not_configured) e a mensagem ao cliente omite o contacto. |
+| Pendente de decisão | Campo dedicado no painel com validação, permissões e auditoria | Painel mbanji.ao (proposta acima) | Lacuna de UI; não implementado sem aprovação. |
+| Pendente de decisão | Remover defaults 504 no CRM | Branch CRM kiesse/commercial-handoff-notify | CRM não envia; alterar só após decisão. |
+
+- **Backups:** KiesseCommercialHandoffService.php.bak-20261220-cfgfirst e kiesse_commercial_handoff.php.bak-20261220-cfgfirst. Sem commit novo no git local da mbanji.ao (HEAD continua 2f3e866).
+- **Testes:** php -l PASS nos ficheiros alterados e nos chamadores; teste isolado (transacção revertida, Http::fake(), telefones sintéticos, cache de settings reposto) **27/27 PASS**: flag OFF; fallback .env com painel vazio; painel válido prevalece; painel inválido/curto cai no .env; lista usa o primeiro válido; override explícito; apresentação e mensagem ao cliente seguem o valor configurado; sem destino → sem número e mensagem sem contacto; escalate regista o destino do painel e, com painel vazio, o do .env; pausa isolada por canal; dedupe por operation_id; sem destino e activação forçada → target_not_configured sem envio; 0 pedidos HTTP; core_settings inalterado; tabela de notificações com 0 registos.
+- **Rollback:** repor os dois ficheiros .bak-20261220-cfgfirst (menos de 1 minuto).
+- **Integridade:** #1000127 (approval_id=41) e #1000128 (approval_id=42) intactos e pending (0,00); KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED=false; kiesse_commercial_handoff_notifications com 0 registos; migração 082 não aplicada; P3 DESACTIVADO (whatsapp_config com 0 linhas no workspace Mbanji); 0/8 automações activas; mbanji.ao único emissor Meta; mbanji.ao HTTP 200, crm.mbanji.ao HTTP 200 (via /login). Sem merge nem deploy.
