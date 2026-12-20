@@ -2,37 +2,68 @@ import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
+import { syncHandoffToMbanji } from '@/lib/kiesse/handoff'
 
 const t = getT('Api')
 
 type Params = { params: Promise<{ conversationId: string }> }
 
 /**
+ * GET /api/ai/autoreply/[conversationId]  (viewer+)
+ * Returns the current AI pause / human handoff state for one conversation.
+ */
+export async function GET(_request: Request, { params }: Params) {
+  try {
+    const { supabase, accountId } = await requireRole('viewer')
+    const { conversationId } = await params
+
+    const { data: conv, error } = await supabase
+      .from('conversations')
+      .select(
+        'id, ai_autoreply_disabled, assigned_agent_id, ai_handoff_summary, human_handoff_at, human_handoff_by, human_handoff_reason',
+      )
+      .eq('id', conversationId)
+      .eq('account_id', accountId)
+      .maybeSingle()
+
+    if (error) {
+      console.error('[ai/autoreply] GET lookup error:', error)
+      return NextResponse.json(
+        { error: t('common.failedToLoadConversation') },
+        { status: 500 },
+      )
+    }
+    if (!conv) {
+      return NextResponse.json(
+        { error: t('common.conversationNotFound') },
+        { status: 404 },
+      )
+    }
+
+    return NextResponse.json({
+      conversation_id: conv.id,
+      paused: Boolean(conv.ai_autoreply_disabled),
+      assigned_agent_id: conv.assigned_agent_id ?? null,
+      ai_handoff_summary: conv.ai_handoff_summary ?? null,
+      human_handoff_at: conv.human_handoff_at ?? null,
+      human_handoff_by: conv.human_handoff_by ?? null,
+      human_handoff_reason: conv.human_handoff_reason ?? null,
+    })
+  } catch (err) {
+    return toErrorResponse(err)
+  }
+}
+
+/**
  * POST /api/ai/autoreply/[conversationId]  (agent+)
  *
  * Toggle the AI auto-reply bot for one conversation from the inbox — the
- * "Take over" / "Resume AI" banner.
- *
- * Body: { paused: boolean, assign_to_me?: boolean }
- *   - paused: true  → pause the bot here (a human is taking over). When
- *                     `assign_to_me` is set, also assign the thread to the
- *                     caller (the usual "Take over" flow). Assignment
- *                     fires the `on_conversation_assigned` trigger.
- *   - paused: false → hand the thread back to the bot: clear the pause,
- *                     reset the per-conversation reply count so it gets
- *                     fresh slots, and clear the handoff note. If the
- *                     caller currently owns the thread, unassign it too so
- *                     the bot isn't blocked by the "human owns this" gate.
- *
- * Writes go through the RLS-scoped SSR client, so a conversation outside
- * the caller's account simply isn't found (404).
+ * "Take over" / "Resume AI" banner, plus best-effort HMAC sync to mbanji.ao.
  */
 export async function POST(request: Request, { params }: Params) {
   try {
     const { supabase, accountId, userId } = await requireRole('agent')
 
-    // Reuse the send bucket: this is a cheap per-user inbox action and
-    // toggling it in a tight loop has no legitimate use.
     const limit = checkRateLimit(`ai-takeover:${userId}`, RATE_LIMITS.send)
     if (!limit.success) return rateLimitResponse(limit)
 
@@ -46,11 +77,16 @@ export async function POST(request: Request, { params }: Params) {
     }
     const paused = body.paused as boolean
     const assignToMe = body.assign_to_me === true
+    const reason =
+      typeof body.reason === 'string' && body.reason.trim().length > 0
+        ? body.reason.trim().slice(0, 120)
+        : paused
+          ? 'manual_takeover'
+          : 'manual_resume'
 
-    // Confirm the conversation is in the caller's account before writing.
     const { data: conv, error: convErr } = await supabase
       .from('conversations')
-      .select('id')
+      .select('id, contact_id')
       .eq('id', conversationId)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -68,22 +104,17 @@ export async function POST(request: Request, { params }: Params) {
     const update: Record<string, unknown> = { ai_autoreply_disabled: paused }
 
     if (paused) {
+      update.human_handoff_at = new Date().toISOString()
+      update.human_handoff_by = userId
+      update.human_handoff_reason = reason
       if (assignToMe) update.assigned_agent_id = userId
     } else {
-      // Resuming hands the thread *back to the bot*. Clear the pause and
-      // the handoff note, and — crucially — release ANY assignment, not
-      // just the caller's own: the auto-reply eligibility gate stands
-      // down whenever a human is assigned, so leaving a stale assignee
-      // (e.g. the agent a prior handoff routed to) would silently keep
-      // the bot muted and make "Resume AI" a no-op. This is the explicit
-      // choice to let the bot own the thread again.
       update.assigned_agent_id = null
-      // Give the bot a fresh reply budget on this thread. This is a
-      // deliberate, manual, rate-limited action (not automatable), so it
-      // can't be used to bypass the per-conversation cap at scale — it's
-      // a human choosing to re-engage the assistant.
       update.ai_reply_count = 0
       update.ai_handoff_summary = null
+      update.human_handoff_at = null
+      update.human_handoff_by = null
+      update.human_handoff_reason = null
     }
 
     const { error: upErr } = await supabase
@@ -99,7 +130,28 @@ export async function POST(request: Request, { params }: Params) {
       )
     }
 
-    return NextResponse.json({ success: true, paused })
+    let mbanjiSync: { synced: boolean; skipped?: boolean; status?: number } = {
+      synced: false,
+      skipped: true,
+    }
+    if (conv.contact_id) {
+      const { data: contact } = await supabase
+        .from('contacts')
+        .select('phone')
+        .eq('id', conv.contact_id)
+        .eq('account_id', accountId)
+        .maybeSingle()
+      if (contact?.phone) {
+        mbanjiSync = await syncHandoffToMbanji({
+          phone: contact.phone,
+          paused,
+          reason,
+          conversationId,
+        })
+      }
+    }
+
+    return NextResponse.json({ success: true, paused, mbanji_sync: mbanjiSync })
   } catch (err) {
     return toErrorResponse(err)
   }

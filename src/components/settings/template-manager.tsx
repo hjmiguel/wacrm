@@ -25,6 +25,12 @@ import {
 } from '@/lib/whatsapp/media-header-types';
 import { useAuth } from '@/hooks/use-auth';
 import { fetchAccountTemplates } from '@/lib/settings/account-catalog';
+import {
+  KIESSE_CHANNEL_LABELS,
+  filterTemplatesByChannel,
+  normalizeKiesseTemplateChannel,
+  type KiesseTemplateChannel,
+} from '@/lib/kiesse/template-scope';
 import { canEditTemplateCategory } from '@/lib/whatsapp/template-category-edit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -150,6 +156,33 @@ export function TemplateManager() {
   // dialog title + CTA. Set to the template id to pre-fill from a row.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [channelFilter, setChannelFilter] = useState<KiesseTemplateChannel | 'any'>('any');
+  const [updatingScopeId, setUpdatingScopeId] = useState<string | null>(null);
+
+  async function handleScopeChange(templateId: string, nextChannel: KiesseTemplateChannel) {
+    setUpdatingScopeId(templateId);
+    try {
+      const res = await fetch(`/api/whatsapp/templates/${templateId}/scope`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kiesse_channel: nextChannel }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Falha ao actualizar canal do template.');
+      }
+      setTemplates((prev) =>
+        prev.map((item) =>
+          item.id === templateId ? { ...item, kiesse_channel: nextChannel } : item
+        )
+      );
+      toast.success(`Canal actualizado: ${KIESSE_CHANNEL_LABELS[nextChannel]}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao actualizar canal.');
+    } finally {
+      setUpdatingScopeId(null);
+    }
+  }
   const editingTemplate = templates.find((template) => template.id === editingId);
   const categoryLocked =
     editingTemplate !== undefined && !canEditTemplateCategory(editingTemplate.status);
@@ -543,7 +576,30 @@ export function TemplateManager() {
         }
       />
 
-      {templates.length === 0 ? (
+      {templates.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Filtrar por canal WABA">
+          {(
+            [
+              ['any', `Todos (${templates.length})`],
+              ['clientes', `Clientes (501) (${filterTemplatesByChannel(templates, 'clientes').length})`],
+              ['parceiros', `Parceiros (050) (${filterTemplatesByChannel(templates, 'parceiros').length})`],
+              ['all', `Partilhados (${filterTemplatesByChannel(templates, 'all').length})`],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              type="button"
+              size="sm"
+              variant={channelFilter === key ? 'default' : 'outline'}
+              onClick={() => setChannelFilter(key)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      {filterTemplatesByChannel(templates, channelFilter).length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
             <p className="text-muted-foreground text-sm">{t('noTemplates')}</p>
@@ -554,9 +610,10 @@ export function TemplateManager() {
         </Card>
       ) : (
         <div className="grid gap-3 xl:grid-cols-2">
-          {templates.map((template) => {
+          {filterTemplatesByChannel(templates, channelFilter).map((template) => {
             const statusKey = template.status || 'DRAFT';
             const status = templateStatusConfig[statusKey];
+            const channelScope = normalizeKiesseTemplateChannel(template.kiesse_channel);
             return (
               <Card key={template.id}>
                 <CardContent className="flex items-start justify-between pt-4">
@@ -571,6 +628,33 @@ export function TemplateManager() {
                       <Badge className={`text-xs border ${status.classes}`}>
                         {status.label}
                       </Badge>
+                      <Badge
+                        className={`text-xs border ${
+                          channelScope === 'parceiros'
+                            ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                            : channelScope === 'clientes'
+                              ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                              : 'border-border bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {KIESSE_CHANNEL_LABELS[channelScope]}
+                      </Badge>
+                      <select
+                        aria-label={`Canal WABA de ${template.name}`}
+                        value={channelScope}
+                        disabled={updatingScopeId === template.id}
+                        onChange={(e) =>
+                          void handleScopeChange(
+                            template.id,
+                            e.target.value as KiesseTemplateChannel
+                          )
+                        }
+                        className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
+                      >
+                        <option value="clientes">Clientes (501)</option>
+                        <option value="parceiros">Parceiros (050)</option>
+                        <option value="all">Todos os canais</option>
+                      </select>
                       {template.language && (
                         <span className="text-xs text-muted-foreground uppercase">
                           {template.language}

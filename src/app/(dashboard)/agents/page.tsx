@@ -6,6 +6,7 @@ import { Bot, Sparkles, Settings2, BarChart3 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiPlayground } from '@/components/agents/ai-playground';
 import { KiesseClientBookingPanel } from '@/components/agents/kiesse-client-booking-panel';
+import { KiesseOperationsPanel } from '@/components/agents/kiesse-operations-panel';
 import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
 import { useAuth } from '@/hooks/use-auth';
@@ -344,7 +345,8 @@ export default function AgentsPage() {
           </TabsContent>
 
           {canViewUsage && (
-            <TabsContent value="usage" className="mt-4">
+            <TabsContent value="usage" className="mt-4 space-y-6">
+              <KiesseOperationsPanel />
               <AiUsageCard />
             </TabsContent>
           )}

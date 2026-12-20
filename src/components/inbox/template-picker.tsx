@@ -3,6 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { MessageTemplate } from "@/types";
+import {
+  KIESSE_CHANNEL_LABELS,
+  filterTemplatesByChannel,
+  normalizeKiesseTemplateChannel,
+  type KiesseTemplateChannel,
+} from "@/lib/kiesse/template-scope";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -89,6 +95,7 @@ export function TemplatePicker({
 
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [channelFilter, setChannelFilter] = useState<KiesseTemplateChannel | "any">("any");
   const [selected, setSelected] = useState<MessageTemplate | null>(null);
   const [params, setParams] = useState<string[]>([]);
   const [headerText, setHeaderText] = useState<string>("");
@@ -222,7 +229,32 @@ export function TemplatePicker({
                 </p>
               </div>
             ) : (
-              templates.map((t) => (
+              <>
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["any", "Todos"],
+                      ["clientes", "Clientes (501)"],
+                      ["parceiros", "Parceiros (050)"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setChannelFilter(key)}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        channelFilter === key
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-muted-foreground hover:bg-muted"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {filterTemplatesByChannel(templates, channelFilter).map((t) => {
+                  const scope = normalizeKiesseTemplateChannel(t.kiesse_channel);
+                  return (
                 <button
                   key={t.id}
                   type="button"
@@ -238,6 +270,9 @@ export function TemplatePicker({
                         <Badge className="border border-primary/30 bg-primary/20 text-[10px] text-primary">
                           {t.category}
                         </Badge>
+                        <Badge className="border border-border bg-muted text-[10px] text-muted-foreground">
+                          {KIESSE_CHANNEL_LABELS[scope]}
+                        </Badge>
                         {t.language && (
                           <span className="text-[10px] uppercase text-muted-foreground">
                             {t.language}
@@ -251,7 +286,9 @@ export function TemplatePicker({
                     <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
                   </div>
                 </button>
-              ))
+                  );
+                })}
+              </>
             )}
           </div>
         ) : (

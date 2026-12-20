@@ -1,0 +1,120 @@
+{
+  "_meta": {
+    "version": "1.0",
+    "language": "pt_PT",
+    "note": "Payloads sanitizados prontos para submissão via Meta Graph API (POST /{WABA_ID}/message_templates). Nunca submeter host_booking_created.",
+    "channels": {
+      "clientes": "WABA Kiesse Clientes (501)",
+      "parceiros": "WABA Kiesse Parceiros (050)"
+    }
+  },
+  "templates": [
+    {
+      "kiesse_channel": "clientes",
+      "name": "kiesse_booking_approved_multicaixa",
+      "language": "pt_PT",
+      "category": "UTILITY",
+      "components": [
+        {
+          "type": "BODY",
+          "text": "Olá {{1}}, a sua reserva #{{2}} em {{3}} foi aprovada pelo parceiro. Para confirmar, efectue o pagamento por Referência Multicaixa:\n• Entidade: {{4}}\n• Referência: {{5}}\n• Montante: {{6}} Kz\n• Validade: {{7}}",
+          "example": {
+            "body_text": [
+              [
+                "Cliente",
+                "100123",
+                "Resort Exemplo Luanda",
+                "11367",
+                "123456789",
+                "45.000,00",
+                "22/12/2026 18:00 WAT"
+              ]
+            ]
+          }
+        },
+        {
+          "type": "FOOTER",
+          "text": "Mbanji · Pagamento seguro via Multicaixa"
+        }
+      ]
+    },
+    {
+      "kiesse_channel": "clientes",
+      "name": "kiesse_booking_declined_or_expired",
+      "language": "pt_PT",
+      "category": "UTILITY",
+      "components": [
+        {
+          "type": "BODY",
+          "text": "Olá {{1}}, informamos que o pedido de reserva #{{2}} em {{3}} não pôde ser confirmado ({{4}}). Nenhuma cobrança foi efectuada. Responda a esta mensagem se desejar ver opções alternativas disponíveis na Mbanji.",
+          "example": {
+            "body_text": [
+              [
+                "Cliente",
+                "100123",
+                "Resort Exemplo Luanda",
+                "indisponibilidade nas datas pedidas"
+              ]
+            ]
+          }
+        },
+        {
+          "type": "FOOTER",
+          "text": "Mbanji · Kiesse Clientes"
+        }
+      ]
+    },
+    {
+      "kiesse_channel": "parceiros",
+      "name": "kiesse_partner_approval_reminder",
+      "language": "pt_PT",
+      "category": "UTILITY",
+      "components": [
+        {
+          "type": "BODY",
+          "text": "Lembrete Mbanji: o pedido de reserva #{{1}} para {{2}} ({{3}}) continua a aguardar confirmação de disponibilidade. Por favor responda neste canal ou no painel de parceiros para confirmar ou recusar antes da expiração ({{4}}).",
+          "example": {
+            "body_text": [
+              [
+                "100123",
+                "Suite Vista Mar",
+                "24/12 a 26/12",
+                "2 horas"
+              ]
+            ]
+          }
+        },
+        {
+          "type": "FOOTER",
+          "text": "Mbanji · Kiesse Parceiros"
+        }
+      ]
+    },
+    {
+      "kiesse_channel": "parceiros",
+      "name": "kiesse_partner_payment_confirmed",
+      "language": "pt_PT",
+      "category": "UTILITY",
+      "components": [
+        {
+          "type": "BODY",
+          "text": "Pagamento confirmado na Mbanji: a reserva #{{1}} em {{2}} ({{3}}) no montante de {{4}} Kz foi liquidada via Multicaixa e encontra-se confirmada para recepção do cliente.",
+          "example": {
+            "body_text": [
+              [
+                "100123",
+                "Suite Vista Mar",
+                "24/12 a 26/12",
+                "45.000,00"
+              ]
+            ]
+          }
+        },
+        {
+          "type": "FOOTER",
+          "text": "Mbanji · Kiesse Parceiros"
+        }
+      ]
+    }
+  ]
+}

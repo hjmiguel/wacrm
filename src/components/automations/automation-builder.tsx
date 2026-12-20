@@ -45,6 +45,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  KIESSE_CHANNEL_LABELS,
+  normalizeKiesseTemplateChannel,
+} from "@/lib/kiesse/template-scope"
 import type {
   AccountMember,
   AutomationStepType,
@@ -160,6 +164,7 @@ const TRIGGER_OPTIONS: { value: AutomationTriggerType }[] = [
   { value: "new_contact_created" },
   { value: "conversation_assigned" },
   { value: "tag_added" },
+  { value: "deal_stage_changed" },
   { value: "time_based" },
 ]
 
@@ -632,9 +637,10 @@ function SendTemplateFields({
         <option value="">{t("templates.select")}</option>
         {templates.map((tmpl) => {
           const lang = tmpl.language ?? "en_US"
+          const scope = normalizeKiesseTemplateChannel(tmpl.kiesse_channel)
           return (
             <option key={tmpl.id} value={toValue(tmpl.name, lang)}>
-              {tmpl.name} ({lang})
+              [{KIESSE_CHANNEL_LABELS[scope]}] {tmpl.name} ({lang})
             </option>
           )
         })}
@@ -891,6 +897,9 @@ function TriggerCard({
                 />
               </div>
             )}
+            {type === "deal_stage_changed" && (
+              <DealStageChangedConfig config={config} onChange={onConfigChange} t={t} />
+            )}
             {type === "time_based" && (
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
@@ -911,6 +920,97 @@ function TriggerCard({
             )}
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+function DealStageChangedConfig({
+  config,
+  onChange,
+  t,
+}: {
+  config: Record<string, unknown>
+  onChange: (c: Record<string, unknown>) => void
+  t: ReturnType<typeof useTranslations>
+}) {
+  const { pipelines, stages } = useResources()
+  const pipelineId = (config.pipeline_id as string) ?? ""
+  const toStageId = (config.to_stage_id as string) ?? ""
+  const fromStageId = (config.from_stage_id as string) ?? ""
+  const stageName = (config.stage_name as string) ?? ""
+  const stageOptions = pipelineId ? stages.filter((s) => s.pipeline_id === pipelineId) : stages
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <label className="mb-1 block text-xs font-medium text-muted-foreground">
+          {t("pipelines.pipelineLabel")}
+        </label>
+        <select
+          value={pipelineId}
+          onChange={(e) =>
+            onChange({
+              ...config,
+              pipeline_id: e.target.value,
+              to_stage_id: "",
+              from_stage_id: "",
+            })
+          }
+          className={SELECT_CLASS}
+        >
+          <option value="">{t("dealStage.anyPipeline")}</option>
+          {pipelines.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium text-muted-foreground">
+          {t("dealStage.toStageLabel")}
+        </label>
+        <select
+          value={toStageId}
+          onChange={(e) => onChange({ ...config, to_stage_id: e.target.value })}
+          className={SELECT_CLASS}
+        >
+          <option value="">{t("dealStage.anyStage")}</option>
+          {stageOptions.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium text-muted-foreground">
+          {t("dealStage.fromStageLabel")}
+        </label>
+        <select
+          value={fromStageId}
+          onChange={(e) => onChange({ ...config, from_stage_id: e.target.value })}
+          className={SELECT_CLASS}
+        >
+          <option value="">{t("dealStage.anyStage")}</option>
+          {stageOptions.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium text-muted-foreground">
+          {t("dealStage.stageNameLabel")}
+        </label>
+        <Input
+          placeholder={t("dealStage.stageNamePlaceholder")}
+          value={stageName}
+          onChange={(e) => onChange({ ...config, stage_name: e.target.value })}
+          className="bg-muted text-foreground"
+        />
       </div>
     </div>
   )

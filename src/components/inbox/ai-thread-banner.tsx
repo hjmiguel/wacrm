@@ -100,10 +100,8 @@ export function AiThreadBanner({
     [conversationId, currentUserId, onChange, t],
   );
 
-  // Account has no auto-reply → nothing to show. (Still loading → nothing.)
-  if (!autoReplyOn) return null;
-
-  // Paused here (a human took over, or the model handed off).
+  // Paused here (a human took over, or the model handed off) — always show
+  // even when native CRM auto-reply is off (e.g. Kiesse native on mbanji.ao).
   if (paused) {
     return (
       <Banner tone="muted">
@@ -125,9 +123,9 @@ export function AiThreadBanner({
   // Active, but a human already owns it → the bot won't fire; no banner.
   if (assignedAgentId) return null;
 
-  // Active on this thread.
+  // Active on this thread (native CRM auto-reply or external Kiesse bot).
   return (
-    <Banner tone="primary">
+    <Banner tone={autoReplyOn ? "primary" : "muted"}>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <Sparkles className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
         <span className="truncate font-medium text-foreground">

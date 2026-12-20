@@ -20,6 +20,7 @@
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { syncHandoffToMbanji } from '@/lib/kiesse/handoff';
 
 import {
   sendTextMessage,
@@ -547,6 +548,35 @@ export async function sendMessageToConversation(
   } catch (err) {
     console.error(
       '[flows] pause-on-agent-send threw:',
+      err instanceof Error ? err.message : err
+    );
+  }
+
+  // Automatically pause AI auto-reply when a human agent replies manually.
+  try {
+    const { error: aiPauseErr } = await supabaseAdmin()
+      .from('conversations')
+      .update({
+        ai_autoreply_disabled: true,
+        human_handoff_at: new Date().toISOString(),
+        human_handoff_by: senderId ?? null,
+        human_handoff_reason: 'agent_replied',
+      })
+      .eq('id', conversationId)
+      .eq('account_id', accountId);
+    if (aiPauseErr) {
+      console.warn('[kiesse/handoff] pause-on-agent-send failed:', aiPauseErr.message);
+    } else if (contact.phone) {
+      await syncHandoffToMbanji({
+        phone: contact.phone,
+        paused: true,
+        reason: 'agent_replied',
+        conversationId,
+      });
+    }
+  } catch (err) {
+    console.warn(
+      '[kiesse/handoff] pause-on-agent-send threw:',
       err instanceof Error ? err.message : err
     );
   }

@@ -216,6 +216,26 @@ export function validateTriggerForActivation(
         message: t('replyIdsEmpty'),
       })
     }
+  } else if (triggerType === 'deal_stage_changed') {
+    for (const field of ['pipeline_id', 'to_stage_id', 'from_stage_id', 'stage_name'] as const) {
+      const val = cfg[field]
+      if (val != null && val !== '' && typeof val !== 'string') {
+        issues.push({
+          path: `trigger.${field}`,
+          message: `${field} must be a string`,
+        })
+      }
+    }
+    if (
+      nonEmpty(cfg.from_stage_id) &&
+      nonEmpty(cfg.to_stage_id) &&
+      String(cfg.from_stage_id).trim() === String(cfg.to_stage_id).trim()
+    ) {
+      issues.push({
+        path: 'trigger.to_stage_id',
+        message: 'to_stage_id must differ from from_stage_id',
+      })
+    }
   }
 
   return issues

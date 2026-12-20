@@ -6,6 +6,7 @@ import {
 } from '@/lib/automations/engine';
 import { addContactTagIfAbsent } from './tag-write';
 import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
+import { pauseContactConversationsOnHandoffTag } from '@/lib/kiesse/handoff';
 
 export { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
 
@@ -37,6 +38,20 @@ export async function addContactTagAndDispatch(
   });
 
   if (!added) return { added: false, dispatched: false, reason: 'duplicate' };
+
+  // Automatically pause AI auto-reply when a human_handoff tag is applied.
+  try {
+    await pauseContactConversationsOnHandoffTag(input.db, {
+      accountId: input.accountId,
+      contactId: input.contactId,
+      tagId: input.tagId,
+    });
+  } catch (err) {
+    console.warn(
+      '[kiesse/handoff] tag handoff pause failed:',
+      err instanceof Error ? err.message : err
+    );
+  }
 
   const depth = getTagChainDepth(input.context);
   if (depth >= MAX_TAG_CHAIN_DEPTH) {

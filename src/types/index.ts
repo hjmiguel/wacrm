@@ -198,6 +198,9 @@ export interface Conversation {
   ai_autoreply_disabled?: boolean;
   ai_reply_count?: number;
   ai_handoff_summary?: string | null;
+  human_handoff_at?: string | null;
+  human_handoff_by?: string | null;
+  human_handoff_reason?: string | null;
 }
 
 // ============================================================
@@ -365,6 +368,7 @@ export interface MessageTemplate {
   buttons?: TemplateButton[];
   sample_values?: TemplateSampleValues;
   status?: MessageTemplateStatus;
+  kiesse_channel?: 'clientes' | 'parceiros' | 'all';
   meta_template_id?: string;
   rejection_reason?: string;
   quality_score?: 'GREEN' | 'YELLOW' | 'RED';
@@ -491,7 +495,9 @@ export type AutomationTriggerType =
   | 'time_based'
   /** Customer tapped a reply button / list row whose id matches; lets
    *  multi-step menus be chained across automations. */
-  | 'interactive_reply';
+  | 'interactive_reply'
+  /** A CRM deal was created or moved into a different pipeline stage. */
+  | 'deal_stage_changed';
 
 export type AutomationStepType =
   | 'send_message'
@@ -539,12 +545,24 @@ export interface InteractiveReplyTriggerConfig {
   reply_ids: string[];
 }
 
+export interface DealStageChangedTriggerConfig {
+  /** Optional pipeline UUID filter. Empty/omitted matches any pipeline. */
+  pipeline_id?: string;
+  /** Optional target stage UUID filter. Empty/omitted matches any stage. */
+  to_stage_id?: string;
+  /** Optional target stage name filter (case-insensitive trimmed match). */
+  stage_name?: string;
+  /** Optional previous stage UUID filter. Empty/omitted matches any previous stage. */
+  from_stage_id?: string;
+}
+
 export type AutomationTriggerConfig =
   | Record<string, never>
   | KeywordMatchTriggerConfig
   | TagTriggerConfig
   | TimeBasedTriggerConfig
   | InteractiveReplyTriggerConfig
+  | DealStageChangedTriggerConfig
   | Record<string, unknown>;
 
 export interface SendMessageStepConfig {

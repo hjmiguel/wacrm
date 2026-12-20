@@ -202,6 +202,7 @@ export function DealForm({
     };
 
     if (deal) {
+      const previousStageId = deal.stage_id;
       const { error } = await supabase
         .from("deals")
         .update(payload)
@@ -210,6 +211,17 @@ export function DealForm({
         toast.error(t("toastFailedSave"));
         setSaving(false);
         return;
+      }
+      if (previousStageId !== stageId) {
+        void fetch("/api/deals/stage-event", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            deal_id: deal.id,
+            from_stage_id: previousStageId,
+            to_stage_id: stageId,
+          }),
+        }).catch(() => {});
       }
     } else {
       const {
@@ -226,13 +238,26 @@ export function DealForm({
         setSaving(false);
         return;
       }
-      const { error } = await supabase
+      const { data: created, error } = await supabase
         .from("deals")
-        .insert({ ...payload, user_id: user.id, account_id: accountId, status: "open" });
+        .insert({ ...payload, user_id: user.id, account_id: accountId, status: "open" })
+        .select("id")
+        .single();
       if (error) {
         toast.error(t("toastFailedCreate"));
         setSaving(false);
         return;
+      }
+      if (created?.id) {
+        void fetch("/api/deals/stage-event", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            deal_id: created.id,
+            from_stage_id: null,
+            to_stage_id: stageId,
+          }),
+        }).catch(() => {});
       }
     }
 
