@@ -1209,6 +1209,8 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 
 - Revisão 5.21 (20/12/2026, 15:30 WAT): auditoria read-only dos testes interactivos de #1000127/#1000128 — PASS no canal Parceiros 050 e nos pipelines CRM (4 negócios, 0 duplicações); notificação ao cliente no canal Clientes 501 classificada como NÃO PASS, ausência explicada por lacuna funcional (aviso ao cliente só por e-mail; envio WhatsApp de aprovação só para reservas de origem WhatsApp e com total > 0; recusa sem caminho WhatsApp ao cliente); 0 pagamentos e 0 referências ProxyPay/Multicaixa; P3 desactivado, 0/8 automações, notificação 504 desligada; proposta do campo dedicado 504 na UI pendente de aprovação.
 
+- Revisão 5.23 (20/12/2026, 15:50 WAT): registada a causa da falha do link de confirmação no Parceiros 050 às 15:37 WAT (limite diário de 5 envios atingido; reinicia a 21/12/2026 às 00:00 WAT), o método oficial de autenticação, a prova de isolamento da allowlist piloto (12/12 PASS), a activação temporária das flags 504 apenas para o piloto, o estado da janela Meta 24h do 504 e do template UTILITY, e a integridade das fixtures #1000129/#1000130.
+
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
 
 ### 5.19 Implementação da notificação única de encaminhamento comercial (canal comercial 504) — 20/12/2026 (WAT)
@@ -1384,3 +1386,42 @@ Execução aprovada pela gestão seguindo estritamente a regra permanente **CONF
 - **Rollback `mbanji.ao`:** desactivar no painel (`kiesse_client_decision_notify_pilot_only = 0` e todas as flags `= 0`) para efeito imediato (< 10 s), ou reverter o código com `git revert c328601` / restauração dos backups `.bak-20261220-ui504` + `php artisan view:clear && php artisan cache:clear`.
 - **Rollback CRM:** `main` permanece intacto em `f9a6f234` (nenhum merge nem deploy efectuado); basta não fazer merge da branch `kiesse/commercial-handoff-notify`.
 - **Integridade confirmada:** **P3 DESACTIVADO** (`whatsapp_config = 0`), **0/8 automações activas**, notificação comercial `504` desligada em ambos os canais (`0` registos em `kiesse_commercial_handoff_notifications`), aviso cliente `501` em modo piloto estrito (`enabled=0`, `pilot_only=1`, `0` registos em `kiesse_client_decision_notifications`), ProxyPay produção inalterado (`g_proxypay_enable=1`, `g_proxypay_sandbox` vazio), `mbanji.ao` e `crm.mbanji.ao/api/health` em `HTTP 200`.
+
+### 5.23 Falha do link de confirmação no Parceiros 050 (15:37 WAT) e preparação do ensaio piloto do resumo 504 — 20/12/2026 (15:40–15:50 WAT)
+
+Investigação e preparação executadas seguindo a regra permanente **CONFIGURAÇÃO PRIMEIRO**, sem executar decisões, sem enviar mensagens WhatsApp reais e sem expor códigos, links ou credenciais.
+
+#### 1. Falha do link de confirmação no canal Parceiros 050 às 15:37 WAT
+
+- **Evidência:** histórico da sessão Parceiros 050 — às 15:37:44 WAT o piloto enviou `RESERVAS`; às 15:37:48 WAT a Kiesse respondeu que a sessão tinha expirado e que o reenvio do link de confirmação para o e-mail tinha falhado («limite de envios ou falha temporária»). A resposta do bot foi entregue (`delivered`).
+- **Causa exacta: limite diário de envios atingido (não foi falha de SMTP/e-mail).** Em `PartnerReservationCommands::issueOtp`, cada emissão do link + código está limitada a **5 envios por dia civil (hora de Luanda)** e a um intervalo mínimo de 90 segundos entre envios. O estado de autenticação do parceiro piloto (`kiesse_partner_whatsapp_auth`) regista `day_count = 5`, `send_day = 2026-12-20` e `last_sent_at = 15:13:07 WAT`. Como a tentativa das 15:37 não alterou `last_sent_at`, o pedido foi recusado **antes** de gerar/enviar o e-mail (se tivesse havido falha de envio, o registo teria sido actualizado). Os envios bem-sucedidos do dia correspondem às autenticações concluídas registadas às 08:41, 13:57, 14:13, 14:57 e 15:13 WAT (5 no total). O intervalo de 90 segundos não estava em causa (último envio às 15:13).
+- **Sessão expirada:** a última autenticação (15:13 WAT) era válida por 15 minutos (até 15:28 WAT), pelo que às 15:37 a sessão já tinha expirado — comportamento de segurança esperado.
+- **Expiração do limite:** o contador reinicia quando muda o dia civil em Luanda, ou seja, a partir de **21/12/2026 às 00:00 WAT** será possível pedir novo link. Não foi alterado o contador nem contornado o limite.
+- **Método oficial de autenticação seguro:** após as 00:00 WAT de 21/12/2026, enviar `RESERVAS` ao Parceiros 050; a Kiesse envia para o e-mail registado da conta de parceiro um link de confirmação e um código alternativo de 6 dígitos (válidos 10 minutos, utilização única). O parceiro confirma pelo link no e-mail ou envia o código no WhatsApp (nunca partilhar código/link). Em alternativa, para consulta directa, usar o painel autenticado `https://mbanji.ao/login`. As fixtures #1000129/#1000130 expiram apenas a 22/12/2026 às 15:32/15:33 WAT, pelo que continuam utilizáveis depois da reinicialização do limite.
+
+#### 2. Preparação do ensaio do resumo comercial 504 (allowlist estrita do piloto)
+
+- **Auditoria de isolamento (`KiesseCommercialHandoffService::escalate`):** a allowlist é resolvida do painel (`kiesse_commercial_handoff_pilot_allowlist`) com fallback `.env`; quando não está vazia, qualquer telefone de origem fora da lista é registado como `suppressed_not_pilot` e **não há envio**. A verificação ocorre depois da flag de canal e não é contornada por `force_enabled`. Únicos chamadores: `AgentTools::transferirHumano` (Clientes 501) e `KiessePartnerTools::transferir_humano` (Parceiros 050).
+- **Teste isolado (transacção revertida + `Http::fake()`), com flag forçada ON:** 6 origens sintéticas fora da allowlist (incluindo variantes sem indicativo e o próprio número comercial) → `suppressed_not_pilot`; piloto em 501 e 050 → passa a allowlist e é bloqueado apenas pela janela Meta (`meta_window_closed`, sem template). **12/12 PASS**, 0 pedidos HTTP, tabelas de notificações/pausas inalteradas.
+- **Configurado (painel `mbanji.ao` → `Admin → Settings → Whatsapp Settings` → «Encaminhamento Comercial Kiesse», via `KiesseSettingsManager::updateSettingWithAudit`):** `kiesse_commercial_handoff_enabled_clientes_501 = 1` e `kiesse_commercial_handoff_enabled_parceiros_050 = 1` **temporariamente, apenas para o ensaio piloto** (auditoria ids 22 e 23, 15:44 WAT). Mantidos: allowlist = apenas o piloto autorizado; destinos 501/050 = número comercial oficial; `kiesse_commercial_handoff_template_name` vazio. Ressalva: a allowlist só isola enquanto não estiver vazia no painel **e** no `.env`; não a limpar durante o ensaio.
+- **Desenvolvido:** nada nesta intervenção (os parâmetros necessários já existem no painel).
+
+#### 3. Janela Meta 24h e template UTILITY
+
+- A janela Meta de 24h entre o número comercial 504 e o Clientes 501 está **fechada** (não existe sessão 501 do 504; `hasOpen24hWindow` = falso). Pode ser aberta oficialmente se o número comercial 504 enviar uma mensagem não transaccional ao Clientes 501 (ex.: «Teste de janela comercial»); a mensagem recebida cria/actualiza a sessão 501 desse número e abre a janela por 24h.
+- Consulta Graph API (v26.0, token usado apenas em memória) à WABA do 501: `kiesse_commercial_handoff_alert` **não existe**. Existe o template aprovado `kiesse_handoff_alert` (UTILITY, `pt_PT`, 3 variáveis), mas inclui o telefone do cliente e não contém canal de origem nem ligação ao CRM, pelo que não cumpre a minimização definida para o resumo 504 e não foi reutilizado.
+- **Não foi submetido** o template `kiesse_commercial_handoff_alert`: a gestão condicionou a submissão a ser necessária, e a abertura da janela pelo próprio 504 permite o ensaio sem template. Sem janela aberta e sem template, o sistema regista `meta_window_closed` e não envia texto livre. Atenção: se o gatilho ocorrer com a janela fechada, a operação fica registada e o canal de origem fica pausado; novas tentativas ficam `suppressed_paused` até retoma manual no CRM.
+
+#### 4. Gatilhos para o ensaio (WhatsApp piloto)
+
+- **Clientes 501:** enviar exactamente `APOIO HUMANO` (gatilho determinístico para o número piloto, que é parceiro registado neste canal) → chama `transferir_humano`.
+- **Parceiros 050:** enviar «Quero falar com a equipa comercial da Mbanji, por favor encaminhe a minha conversa para atendimento humano.» → a IA chama `transferir_humano` (não exige autenticação de parceiro).
+- O encaminhamento pausa apenas o canal de origem; recomenda-se fazer o ensaio 504 **depois** das decisões #1000129/#1000130 no 050, ou retomar o canal no CRM antes delas.
+- Resultado esperado com janela aberta: 1 resumo minimizado de 5 campos no 504 por canal, registado em `kiesse_commercial_handoff_notifications` como `sent`.
+
+#### 5. Integridade
+
+- `#1000129` (`approval_id=43`) e `#1000130` (`approval_id=44`) continuam `pending`, reservas `processing`, `0,00 AOA`, `paid = 0,00`, sem `payment_id`/`gateway`; nenhuma decisão executada.
+- `kiesse_client_decision_notify_enabled = 0`, `kiesse_client_decision_notify_pilot_only = 1`; `kiesse_commercial_handoff_notifications = 0`; `kiesse_client_decision_notifications = 0`; piloto sem pausa em 501 nem 050.
+- **P3 DESACTIVADO** (`whatsapp_config = 0` no workspace Mbanji do CRM), **0/8 automações activas**, `whatsapp_handoff_number` vazio/intacto, `mbanji.ao` e `crm.mbanji.ao/api/health` em `HTTP 200`. 0 mensagens reais enviadas.
+- **Rollback (< 10 s):** repor `kiesse_commercial_handoff_enabled_clientes_501 = 0` e `kiesse_commercial_handoff_enabled_parceiros_050 = 0` no painel.
