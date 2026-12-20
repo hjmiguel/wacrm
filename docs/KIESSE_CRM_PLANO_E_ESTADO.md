@@ -1344,3 +1344,43 @@ Todas as mensagens espelhadas na janela 13:30–14:30 UTC (14:30–15:30 WAT) es
 - **Validação, permissões e auditoria:** validação E.164 obrigatória no formulário (rejeitar gravação inválida, sem apagar o valor anterior); permissão setting_update (ou permissão específica de administrador); registo de auditoria com utilizador, campo, valor anterior, valor novo, data/hora e IP. Ordem de leitura: painel → .env (transição) → sem destino = não enviar.
 - **Remoção de hardcoding pendente:** defaults do 504 na branch CRM kiesse/commercial-handoff-notify (commercial-handoff.ts, native-mirror.ts, migração 082 não aplicada) e número 504 escrito no código da ferramenta Parceiros contactar_equipa_mbanji.
 - Nada implementado; requer aprovação da gestão. Notificação 504 permanece desligada.
+
+
+### 5.22 Painel dedicado «Encaminhamento Comercial Kiesse», aviso idempotente ao cliente 501 e novas fixtures piloto 0 Kz (20/12/2026)
+
+Execução aprovada pela gestão seguindo estritamente a regra permanente **CONFIGURAÇÃO PRIMEIRO**, sem activar envios gerais, sem merge em `main` do CRM e sem publicação em produção do CRM.
+
+#### 1. Aplicação da regra CONFIGURAÇÃO PRIMEIRO (o que foi configurado vs. desenvolvido)
+
+- **Configurado na aplicação (`mbanji.ao` → `Admin → Settings → Whatsapp Settings`, tabela `core_settings`, com registo de auditoria em `kiesse_setting_audit_logs`):**
+  - `kiesse_commercial_handoff_enabled_clientes_501 = 0` (OFF por omissão);
+  - `kiesse_commercial_handoff_enabled_parceiros_050 = 0` (OFF por omissão);
+  - `kiesse_commercial_handoff_target` configurado com o destino comercial oficial (E.164 validado), bem como os overrides por canal `kiesse_commercial_handoff_target_clientes_501` e `kiesse_commercial_handoff_target_parceiros_050`;
+  - `kiesse_commercial_handoff_pilot_allowlist` restrito ao número piloto autorizado;
+  - `kiesse_commercial_handoff_template_name` vazio até aprovação Meta do template `UTILITY` `kiesse_commercial_handoff_alert` (`pt_PT`);
+  - `kiesse_client_decision_notify_enabled = 0` (envio geral OFF), `kiesse_client_decision_notify_pilot_only = 1` (modo piloto estrito ON), `kiesse_client_decision_notify_pilot_allowlist` restrito ao número piloto autorizado;
+  - `kiesse_client_decision_template_approved = kiesse_booking_approved_multicaixa` e `kiesse_client_decision_template_declined = kiesse_booking_declined_or_expired` (reutilização directa dos templates `UTILITY` já aprovados na Meta);
+  - `whatsapp_handoff_number` mantido **separado e intocado** (vazio, reservado aos alertas de comprovativos `PaymentProofNotifier` e protegido contra apagamento acidental ao gravar a página).
+- **Desenvolvido por lacuna real (com justificação):**
+  1. **Painel dedicado + validação E.164 + permissão + auditoria (`mbanji.ao`, commit local `c328601`):** a vista `Admin → Settings → Whatsapp Settings` não possuía campos editáveis para o destino comercial nem validação E.164/auditoria. Foram criados `KiesseSettingsManager`, a tabela aditiva `kiesse_setting_audit_logs`, os campos dedicados em `SettingClass.php` (com `filter_values_callback`, sob permissão `setting_update`) e as duas sub-secções em `whatsapp.blade.php`. Valores E.164 inválidos são rejeitados com mensagem clara sem sobrescrever o valor anterior válido.
+  2. **Remoção total de números hardcoded (`mbanji.ao` e CRM):**
+     - Na `mbanji.ao`: `KiesseCommercialHandoffService` passou a ler exclusivamente as chaves dedicadas do painel (override por canal → global → fallback `.env` → vazio/não envia), sem tocar em `whatsapp_handoff_number`; `KiessePartnerTools` (`contactar_equipa_mbanji` e descrição de `transferir_humano`), `KiessePartnerAgentService`, `AgentService` e `AgentTools` passaram a ler o destino comercial dinamicamente do painel.
+     - No CRM (`hjmiguel/wacrm`, branch `kiesse/commercial-handoff-notify`, commit `0cd082b6`, sem merge em `main`): removidos os defaults fixos em `commercial-handoff.ts`, `native-mirror.ts` e `082_kiesse_commercial_handoff_audit.sql` (`target_phone` passa a ser explícito ou `null`, adicionando o estado `target_not_configured`), e adicionado o payload sanitizado do template `UTILITY` `kiesse_commercial_handoff_alert` (`pt_PT`, 5 variáveis) em `scripts/kiesse-meta-templates-payload.json`.
+  3. **Aviso WhatsApp idempotente ao cliente 501 após aprovação e recusa (`mbanji.ao`, commit local `c328601`):** lacuna identificada na secção 5.21. Criada a tabela aditiva `kiesse_client_decision_notifications` (`UNIQUE(booking_id, decision)`) e o serviço `KiesseClientDecisionNotifier` ligado em `AvailabilityApprovalWorkflow::decide` (`DB::afterCommit`). Regras implementadas: emissor único `mbanji.ao` (`WhatsappClient::forChannel('clients')`, com espelho automático `[Clientes 501]` no CRM); 100% inerte para clientes fora da allowlist piloto enquanto `enabled=0` e `pilot_only=1`; nunca cria referências Multicaixa/ProxyPay nem pagamentos reais; para `0 Kz` envia apenas notificação de teste segura dentro da janela Meta de 24h (e na recusa fora de janela reutiliza o template aprovado `kiesse_booking_declined_or_expired`; na aprovação `0 Kz` fora de janela regista `meta_window_closed` sem forçar texto livre nem usar template de pagamento); logging estruturado sem PII.
+
+#### 2. Testes e validação CI/build
+
+- **CRM (`hjmiguel/wacrm`, branch `kiesse/commercial-handoff-notify`, commit `0cd082b6`):** `npx tsc --noEmit` (0 erros), `npm run lint` (0 erros), `npm test` (194/194 ficheiros, 2.118/2.118 testes) e `npm run build` todos em **PASS**. 0 ocorrências de número comercial hardcoded no repositório.
+- **`mbanji.ao` (`bc-cms`, commit local `c328601`):** `php -l` em 9/9 ficheiros PHP (**PASS**); suite isolada em transacção revertida + `Http::fake()` com **15/15 asserções em PASS** (preservação de `whatsapp_handoff_number`, normalização/rejeição E.164 sem apagar valor anterior, escrita de auditoria em `kiesse_setting_audit_logs`, override por canal 501/050, leitura dinâmica em `contactar_equipa_mbanji`, aprovação/recusa `0 Kz` em janela aberta e fechada, reutilização do template aprovado `kiesse_booking_declined_or_expired`, idempotência por `UNIQUE(booking_id, decision)` e bloqueio estrito para clientes fora da allowlist piloto).
+
+#### 3. Novas fixtures piloto 0 Kz preparadas (sem envios reais)
+
+- Sem repetir `#1000127`/`#1000128` (preservados) e com **0 mensagens reais enviadas** e **0 referências ProxyPay geradas**:
+  - **Fixture de aprovação:** reserva sintética `#1000129` (`approval_id=43`, `space #133` `draft`, `0,00 AOA`, `2027-12-03` a `2027-12-05`, estado `pending`, expira em 48h);
+  - **Fixture de recusa:** reserva sintética `#1000130` (`approval_id=44`, `space #133` `draft`, `0,00 AOA`, `2027-12-10` a `2027-12-12`, estado `pending`, expira em 48h).
+
+#### 4. Estratégia de rollback (< 2 min) e estado de integridade
+
+- **Rollback `mbanji.ao`:** desactivar no painel (`kiesse_client_decision_notify_pilot_only = 0` e todas as flags `= 0`) para efeito imediato (< 10 s), ou reverter o código com `git revert c328601` / restauração dos backups `.bak-20261220-ui504` + `php artisan view:clear && php artisan cache:clear`.
+- **Rollback CRM:** `main` permanece intacto em `f9a6f234` (nenhum merge nem deploy efectuado); basta não fazer merge da branch `kiesse/commercial-handoff-notify`.
+- **Integridade confirmada:** **P3 DESACTIVADO** (`whatsapp_config = 0`), **0/8 automações activas**, notificação comercial `504` desligada em ambos os canais (`0` registos em `kiesse_commercial_handoff_notifications`), aviso cliente `501` em modo piloto estrito (`enabled=0`, `pilot_only=1`, `0` registos em `kiesse_client_decision_notifications`), ProxyPay produção inalterado (`g_proxypay_enable=1`, `g_proxypay_sandbox` vazio), `mbanji.ao` e `crm.mbanji.ao/api/health` em `HTTP 200`.
