@@ -1211,6 +1211,8 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 
 - Revisão 5.23 (20/12/2026, 15:50 WAT): registada a causa da falha do link de confirmação no Parceiros 050 às 15:37 WAT (limite diário de 5 envios atingido; reinicia a 21/12/2026 às 00:00 WAT), o método oficial de autenticação, a prova de isolamento da allowlist piloto (12/12 PASS), a activação temporária das flags 504 apenas para o piloto, o estado da janela Meta 24h do 504 e do template UTILITY, e a integridade das fixtures #1000129/#1000130.
 
+- Revisão 5.24 (20/12/2026, 16:05 WAT): confirmada a janela Meta 24h aberta do comercial 504 no Clientes 501 (inbound 16:01:15 WAT, expira 21/12/2026 às 16:01:15 WAT); submissão do template UTILITY `kiesse_commercial_handoff_alert` rejeitada pela Meta (variável no fim do corpo), campo de template mantido vazio; flags piloto e integridade verificadas; instruções de encerramento do ensaio registadas.
+
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
 
 ### 5.19 Implementação da notificação única de encaminhamento comercial (canal comercial 504) — 20/12/2026 (WAT)
@@ -1425,3 +1427,51 @@ Investigação e preparação executadas seguindo a regra permanente **CONFIGURA
 - `kiesse_client_decision_notify_enabled = 0`, `kiesse_client_decision_notify_pilot_only = 1`; `kiesse_commercial_handoff_notifications = 0`; `kiesse_client_decision_notifications = 0`; piloto sem pausa em 501 nem 050.
 - **P3 DESACTIVADO** (`whatsapp_config = 0` no workspace Mbanji do CRM), **0/8 automações activas**, `whatsapp_handoff_number` vazio/intacto, `mbanji.ao` e `crm.mbanji.ao/api/health` em `HTTP 200`. 0 mensagens reais enviadas.
 - **Rollback (< 10 s):** repor `kiesse_commercial_handoff_enabled_clientes_501 = 0` e `kiesse_commercial_handoff_enabled_parceiros_050 = 0` no painel.
+
+
+### 5.24 Abertura da janela Meta 24h (comercial 504 → Clientes 501) e submissão do template UTILITY `kiesse_commercial_handoff_alert` — 20/12/2026 (16:01–16:05 WAT)
+
+Verificação executada seguindo a regra permanente **CONFIGURAÇÃO PRIMEIRO**, sem alterar código, sem executar decisões, sem enviar resumo ao 504 e sem expor tokens, códigos ou credenciais.
+
+#### 1. Janela Meta 24h do número comercial 504 no Clientes 501 — ABERTA
+
+- Às **16:01 WAT** de 20/12/2026 foi enviada, a partir da sessão comercial autenticada do número 504, uma única mensagem não transaccional («Teste de janela comercial») para o Kiesse Clientes 501; entregue com duplo visto.
+- **Registo na `mbanji.ao`:** evento webhook `message` (id 3106) recebido às **16:01:14 WAT** e processado às 16:01:17 WAT; sessão `whatsapp_sessions` id 121 do número comercial criada às **16:01:15 WAT**, com a mensagem inbound `role=user` às `2026-12-20T16:01:15+01:00`. A fila do canal Parceiros 050 não recebeu nada do número comercial (último inbound 050 às 16:01:38 WAT, do piloto), confirmando a recepção no canal 501, cujo `phone_number_id` configurado corresponde a `+244 976 098 501` (WABA `878659905214238`).
+- **Verificação pelo código exacto:** `KiesseCommercialHandoffService::hasOpen24hWindow('244976098504')` (existe sessão em `whatsapp_sessions` com `updated_at >= now() - 24h`) devolveu **`true`** às 16:02:25 WAT.
+- **Validade:** a janela expira a **21/12/2026 às 16:01:15 WAT** (24h após a mensagem inbound).
+- **Efeito lateral observado:** a Kiesse respondeu automaticamente à mensagem do número comercial com a saudação padrão de boas-vindas (16:01:16 WAT; estados `sent`/`delivered`/`read` às 16:01:18–16:01:19 WAT). Não é um resumo de encaminhamento: `kiesse_commercial_handoff_notifications` continua com **0** registos. O número comercial não ficou em atendimento humano (`human_takeover = 0`).
+
+#### 2. Template UTILITY `kiesse_commercial_handoff_alert` — NÃO SUBMETIDO (rejeitado pela Meta)
+
+- Consulta prévia `GET /v21.0/878659905214238/message_templates?name=kiesse_commercial_handoff_alert` (token usado apenas em memória): `data: []` — o template não existia.
+- Submissão `POST /v21.0/878659905214238/message_templates` às 16:03 WAT com o payload exacto da branch `kiesse/commercial-handoff-notify` (`scripts/kiesse-meta-templates-payload.json`: `pt_PT`, `UTILITY`, corpo com 5 variáveis e rodapé): **HTTP 400**, `code 100`, `error_subcode 2388299` — «As variáveis não podem estar no início nem no final do modelo.» O corpo termina na variável `{{5}}`, o que a Meta não permite.
+- Consulta posterior: `data: []` — nenhum template criado, nenhum `template_id`.
+- `kiesse_commercial_handoff_template_name` mantido **vazio** (sem alteração, sem novo registo de auditoria).
+- **Correcção proposta (requer validação):** acrescentar texto fixo após `{{5}}` (por exemplo, terminar a linha com pontuação ou uma frase fixa) e voltar a submeter. Não foi alterado nem resubmetido sem aprovação. O ensaio não depende do template enquanto a janela 24h estiver aberta.
+
+#### 3. Flags piloto e integridade
+
+| Parâmetro (painel `Admin → Settings → Whatsapp Settings`) | Valor |
+|---|---|
+| `kiesse_commercial_handoff_enabled_clientes_501` | `1` (temporário, só ensaio piloto) |
+| `kiesse_commercial_handoff_enabled_parceiros_050` | `1` (temporário, só ensaio piloto) |
+| `kiesse_commercial_handoff_target` | número comercial 504 |
+| `kiesse_commercial_handoff_target_clientes_501` | número comercial 504 |
+| `kiesse_commercial_handoff_target_parceiros_050` | número comercial 504 |
+| `kiesse_commercial_handoff_pilot_allowlist` | apenas o piloto autorizado |
+| `kiesse_commercial_handoff_template_name` / `_lang` | vazio / `pt_PT` |
+| `kiesse_client_decision_notify_enabled` | `0` (envio geral OFF) |
+| `kiesse_client_decision_notify_pilot_only` | `1` |
+| `kiesse_client_decision_notify_pilot_allowlist` | apenas o piloto autorizado |
+
+- `KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED=false` no `.env`; `whatsapp_handoff_number` vazio/intacto; auditoria `kiesse_setting_audit_logs` com último registo id 23 (15:44 WAT), sem alterações nesta intervenção.
+- `kiesse_commercial_handoff_notifications = 0`; `kiesse_client_decision_notifications = 0`; piloto sem pausa (`kiesse_conversation_handoffs` do piloto em `paused = 0`, `manual_resume`).
+- `#1000129` (`approval_id=43`) e `#1000130` (`approval_id=44`) continuam `pending`, sem decisão; reservas `processing`, `0,00 AOA`, `paid = 0,00`, sem `payment_id`/`gateway`; 0 pagamentos.
+- **P3 DESACTIVADO** (`whatsapp_config = 0` no workspace Mbanji do CRM), **0/8 automações activas**, `mbanji.ao` e `crm.mbanji.ao/api/health` em `HTTP 200`. Nenhum resumo enviado ao 504.
+
+#### 4. Encerramento do ensaio (após o teste do Heitor)
+
+1. Depois de o Heitor disparar `APOIO HUMANO` no Clientes 501 a partir do WhatsApp piloto, verificar `kiesse_commercial_handoff_notifications` (esperado: 1 registo `sent` para o canal `clientes`) e o espelho no CRM, sem repetir o gatilho.
+2. No painel `mbanji.ao` → `Admin → Settings → Whatsapp Settings` → «Encaminhamento Comercial Kiesse», repor `kiesse_commercial_handoff_enabled_clientes_501 = 0` e `kiesse_commercial_handoff_enabled_parceiros_050 = 0` e gravar (rollback < 10 s, com auditoria). Confirmar depois na BD que ambas estão a `0`.
+3. Se o ensaio tiver pausado o canal 501 do piloto, retomar o canal no CRM.
+4. Não limpar a allowlist nem alterar destinos, P3 ou automações. As decisões `#1000129`/`#1000130` continuam reservadas ao Heitor, pelo método oficial de autenticação do 050 após as 00:00 WAT de 21/12/2026.
