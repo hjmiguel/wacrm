@@ -755,6 +755,32 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 - Base de dados `mbanji.ao` intacta (`bc_bookings=110`, `bc_booking_payments=15`, `kiesse_conversation_handoffs=0`, `jobs=0`), ProxyPay `11367` intacto, **P3 DESACTIVADO** (`whatsapp_config=0`, `8/8` automações inactivas, `mbanji.ao` único emissor Meta).
 
 
+### 5.18 Validação interactiva de handoff/isolamento no piloto, auditoria à anomalia do Inbox e preparação de 2 reservas de teste a 0 Kz (20/12/2026, 14:06–14:20 WAT)
+
+**1. Ensaios interactivos executados no WhatsApp piloto e CRM (14:06–14:10 WAT — evidenciados em BD e logs):**
+- **Baseline `050` (`K050-20261220-A`, 14:06 WAT):** **PASS** — 1 mensagem inbound (14:06:44 WAT) → 1 única resposta automática (14:06:48 WAT), espelhada no CRM.
+- **Baseline `501` (`K501-20261220-A`, 14:07 WAT):** **PASS** — 1 mensagem inbound (14:07:43 WAT) → 1 única resposta automática (14:07:47 WAT), espelhada no CRM.
+- **Assumir conversa exclusivamente em `501` (`Clientes`):** **PASS** — estado «Atendimento humano» confirmado; mensagem `K501-20261220-PAUSA` (14:09:04 WAT) entregue e espelhada no CRM com **0 respostas automáticas** (confirmado em `laravel-2026-12-20.log` às 14:09:05 WAT: `Kiesse AI paused by human handoff; skipping auto-reply {"channel":"clientes"}`).
+- **Isolamento do canal `050` durante pausa do `501`:** **PASS** — mensagem `K050-20261220-ISOLAMENTO` (14:09:52 WAT) recebeu 1 única saudação às 14:10:05 WAT e foi espelhada no CRM.
+- **Devolver conversa à IA no `501`:** **PASS** — estado «IA activa» confirmado; mensagem `K501-20261220-RETOMA` (14:10:53 WAT) recebeu 1 única saudação às 14:10:57 WAT (estado sincronizado confirmado em `kiesse_channel_handoffs` e `kiesse_conversation_handoffs` às 14:10:28 WAT com `paused=false` / `manual_resume`).
+- **Ausência de duplicações (handoff/baseline):** **PASS nestes fluxos** (12/12 mensagens na janela 14:00–14:20 WAT pertencem exclusivamente à conversa piloto, sem respostas duplicadas). *Ainda por validar nas notificações interactivas de aprovação/recusa de reservas.*
+
+**2. Auditoria à anomalia reportada no Inbox (troca de conversa ao abrir pelo URL antes de confirmar handoff):**
+- **Supabase `public.kiesse_channel_handoffs`:** exactamente **1 registo** no total, exclusivamente da conversa piloto (`channel=clientes`, `paused=false`, `sync_status=confirmed`); **0 registos fora do piloto**.
+- **`mbanji.ao` `kiesse_conversation_handoffs`:** exactamente **1 registo** no total, exclusivamente do `<parceiro piloto autorizado>` (`channel=clientes`, `paused=0`, `reason=manual_resume`); **0 registos fora do piloto**.
+- **Supabase `public.conversations` (janela 14:00–14:25 WAT):** duas conversas fora do piloto tiveram apenas `updated_at` tocado às 14:05:36 e 14:07:33 WAT (`unread_count=0`, abertura passiva no Inbox), mantendo `human_handoff_at=NULL`, `human_handoff_by=NULL`, `assigned_agent_id=NULL` e `0` mensagens enviadas. **Conclusão:** zero alterações de handoff ou envios fora do piloto.
+
+**3. Preparação de 2 registos sintéticos de teste a `0 Kz` pendentes de decisão (para ensaio interactivo de aprovação e recusa):**
+- Inseridos directamente em `bc_bookings` e `bc_booking_availability_approvals` (sem eventos Eloquent, **0 mensagens expedidas**, **0 pagamentos**, **0 jobs**, sem afectar inventário real: alojamento interno `object_id=133` em estado `draft` a `0.00 Kz`, `vendor_id=7`, `customer_id=180` interno distinto do parceiro, datas distantes em Novembro 2027, `beforeCheckout` validado sem bloqueio):
+  - **Reserva `#1000127`** (`approval_id=41`, `2027-11-10` → `2027-11-12`, `0 Kz`, `status=processing` / `pending`) — reservada para **APROVAR** visualmente pelo operador no `050`.
+  - **Reserva `#1000128`** (`approval_id=42`, `2027-11-15` → `2027-11-17`, `0 Kz`, `status=processing` / `pending`) — reservada para **RECUSAR** visualmente pelo operador no `050`.
+- Consulta read-only de pendentes do `050` confirmou exactamente `[1000127, 1000128]`. Nenhuma decisão foi executada automaticamente.
+
+**4. Integridade e itens ainda pendentes:**
+- **P3 DESACTIVADO** (`whatsapp_config=0` no workspace Mbanji `reserva@mbanji.ao`, `8/8` automações `is_active=false`, `mbanji.ao` único emissor Meta), ProxyPay produção `11367` / `g_proxypay_sandbox=""` intactos, backup Supabase preservado.
+- **Pendentes:** (1) execução interactiva pelo operador da aprovação de `#1000127` e recusa de `#1000128` (e confirmação de ausência de duplicações nessas notificações); (2) emissão HTTP sandbox ProxyPay `30037` bloqueada até configuração segura de `g_proxypay_sandbox_api_key` no painel admin.
+
+
 ## 6. Plano de execução restante — ordem obrigatória
 
 **Estado das etapas (19/12/2026):**
@@ -1165,6 +1191,8 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 - Revisão 5.16 (20/12/2026, 09:50 WAT): registadas a validação CI/CD e migrations (runs verdes em `main` `e8b334b0` e PR #17 `555361e8`, migrations Supabase até `080`), o backup lógico recuperável do Supabase (`168,3 KiB`, `45` tabelas, `gzip -t` OK, SHA-256 verificado), a confirmação da publicação controlada na Hostinger (`01a29155-7f52-781c-81cb-9a9e7ad34325`), o alinhamento e validação HMAC dos segredos de sincronização (`KIESSE_BOOKING_SYNC_SECRET` e `KIESSE_HANDOFF_SYNC_*`), a correcção da divergência no número de hóspedes em `bc-cms` (`KiesseGuestNormalizer`, commit local `2448914`, 10/10 unitários + teste integrado em transacção revertida), a confirmação de P3 desactivado (`whatsapp_config = 0`, 8/8 automações inactivas, ProxyPay `11367` intacto) e o estado actualizado do checklist de aceitação (`6/13` concluídos, `7/13` aguardando ensaio interactivo piloto e aprovação Meta) (secção 5.16).
 
 - Revisão 5.17 (20/12/2026, 13:45 WAT): PR #17 (`555361e8`) integrada em `main` (`f9a6f234`, reversão `e8b334b0`), migração `081` aplicada em live, deploy Hostinger `01a29370-47f4-75b2-acef-c8d3ebc84270` confirmado com Node.js reiniciado e `KIESSE_HANDOFF_PILOT_PHONE` activo; corrigido `KIESSE_BOOKING_SYNC_TEST_MODE=true` na `mbanji.ao`; validados em live no piloto aprovação, recusa, handoff isolado por canal, devolução à IA e ausência de duplicações (limpeza total); registado bloqueio pontual da sandbox Multicaixa `30037` por falta de `g_proxypay_sandbox_api_key` (produção `11367` intacta); confirmados **4/4** templates `UTILITY` `APPROVED` na Meta e espelhados na Supabase sem activar automações; backup Supabase preservado e P3 desactivado (secção 5.17).
+
+- Revisão 5.18 (20/12/2026, 14:20 WAT): registados os resultados interactivos PASS do piloto (14:06–14:10 WAT: baseline `050`/`501`, pausa exclusiva `501`, isolamento `050`, retoma `501`, sem duplicados nestes fluxos), a auditoria de logs/BD à anomalia do Inbox confirmando `0` alterações de handoff ou envios fora do piloto, e a preparação isolada de 2 reservas sintéticas pendentes de decisão a `0 Kz` (`#1000127` para aprovar e `#1000128` para recusar, `object_id=133` `draft`, `customer_id=180 != vendor_id=7`, `0` mensagens enviadas); mantidos bloqueio sandbox ProxyPay `30037` (sem chave) e P3/automações desactivados (secção 5.18).
 
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
 
