@@ -1207,6 +1207,8 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 
 - Revisão 5.20 (20/12/2026, 15:00 WAT): registado «CONFIGURAÇÃO PRIMEIRO» como critério de aceitação permanente (secção 8) e acrescentada a secção 5.20 com o inventário dos painéis mbanji.ao e CRM, a confirmação de que o destino 504 ainda não é configurável na interface (chave sem campo visível, sem validação nem auditoria, partilhada com alertas de comprovativos), o alinhamento do serviço para ler o parâmetro do painel antes do .env sem número hardcoded, os testes 27/27 PASS e a integridade preservada, com a notificação 504 desligada.
 
+- Revisão 5.21 (20/12/2026, 15:30 WAT): auditoria read-only dos testes interactivos de #1000127/#1000128 — PASS no canal Parceiros 050 e nos pipelines CRM (4 negócios, 0 duplicações); notificação ao cliente no canal Clientes 501 classificada como NÃO PASS, ausência explicada por lacuna funcional (aviso ao cliente só por e-mail; envio WhatsApp de aprovação só para reservas de origem WhatsApp e com total > 0; recusa sem caminho WhatsApp ao cliente); 0 pagamentos e 0 referências ProxyPay/Multicaixa; P3 desactivado, 0/8 automações, notificação 504 desligada; proposta do campo dedicado 504 na UI pendente de aprovação.
+
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
 
 ### 5.19 Implementação da notificação única de encaminhamento comercial (canal comercial 504) — 20/12/2026 (WAT)
@@ -1273,3 +1275,72 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 - **Testes:** php -l PASS nos ficheiros alterados e nos chamadores; teste isolado (transacção revertida, Http::fake(), telefones sintéticos, cache de settings reposto) **27/27 PASS**: flag OFF; fallback .env com painel vazio; painel válido prevalece; painel inválido/curto cai no .env; lista usa o primeiro válido; override explícito; apresentação e mensagem ao cliente seguem o valor configurado; sem destino → sem número e mensagem sem contacto; escalate regista o destino do painel e, com painel vazio, o do .env; pausa isolada por canal; dedupe por operation_id; sem destino e activação forçada → target_not_configured sem envio; 0 pedidos HTTP; core_settings inalterado; tabela de notificações com 0 registos.
 - **Rollback:** repor os dois ficheiros .bak-20261220-cfgfirst (menos de 1 minuto).
 - **Integridade:** #1000127 (approval_id=41) e #1000128 (approval_id=42) intactos e pending (0,00); KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED=false; kiesse_commercial_handoff_notifications com 0 registos; migração 082 não aplicada; P3 DESACTIVADO (whatsapp_config com 0 linhas no workspace Mbanji); 0/8 automações activas; mbanji.ao único emissor Meta; mbanji.ao HTTP 200, crm.mbanji.ao HTTP 200 (via /login). Sem merge nem deploy.
+
+### 5.21 Auditoria read-only dos testes interactivos #1000127 / #1000128 e proposta de campo dedicado 504 na UI — 20/12/2026 (15:15–15:30 WAT)
+
+**Âmbito:** auditoria estritamente read-only (MySQL e logs da mbanji.ao, Supabase do CRM) dos testes interactivos executados pela gestão no WhatsApp piloto (Parceiros 050) e no CRM entre 14:56 e 15:15 WAT. Sem alterações de código, configuração ou dados; sem merge, deploy ou activação.
+
+#### Canal Parceiros 050 — PASS (confirmado por espelho CRM e fila do piloto)
+
+Todas as mensagens espelhadas na janela 13:30–14:30 UTC (14:30–15:30 WAT) estão na conversa piloto e têm o prefixo [Parceiros 050]; todas com estado delivered.
+
+| Hora (WAT) | Evento espelhado [Parceiros 050] |
+|---|---|
+| 14:58–14:59 | CONFIRMAR #1000127 → pedido de segunda confirmação (botão) |
+| 15:07 | [Botão] Sim, confirmar → «Decisao nao confirmada, ja executada ou expirada» (botão de 14:59 expirado, validade de 3 minutos) |
+| 15:08 | RESERVAS (2 consultas) → #1000127 continua «a aguardar a sua decisão» |
+| 15:08 | CONFIRMAR #1000127 → novo pedido de segunda confirmação |
+| 15:08 | [Botão] Sim, confirmar |
+| 15:09 | Uma única resposta «✅ Disponibilidade confirmada — Reserva #1000127» |
+| 15:10 | RECUSAR #1000128 → pedido de segunda confirmação |
+| 15:10 | [Botão] Sim, recusar → uma única resposta «❌ Disponibilidade recusada — Reserva #1000128 … pagamento continua bloqueado» |
+
+- Fila do piloto Parceiros: todas as respostas de saída da janela com estado sent/ok/delivered.
+- Base mbanji.ao: aprovação 41 (#1000127) = approved, decidida às 15:09:02; aprovação 42 (#1000128) = rejected, decidida às 15:10:36; exactamente uma linha de aprovação por reserva. Reservas: #1000127 status unpaid, #1000128 status cancelled; ambas 0,00 AOA, paid 0,00, payment_id NULL, gateway NULL.
+
+#### CRM — pipelines actualizados, sem duplicações
+
+- kiesse_booking_projection: 4 linhas (2 reservas × papéis clientes/parceiros), todas test_mode=true, revision 1, shadow_has_reference=false, shadow_amount_minor=0.
+- deals: exactamente 4 negócios «[TESTE INTERNO] Reserva #…», valor 0,00 AOA:
+
+| Reserva | Pipeline | Etapa |
+|---|---|---|
+| #1000127 | Kiesse Parceiros — Operações | Disponibilidade aprovada |
+| #1000127 | Kiesse Clientes — Reservas | Aprovada — aguarda pagamento |
+| #1000128 | Kiesse Parceiros — Operações | Disponibilidade recusada |
+| #1000128 | Kiesse Clientes — Reservas | Recusada ou expirada |
+
+- 0 duplicações: 4 projecções e 4 negócios; 28 mensagens espelhadas na janela, 28 message_id distintos.
+
+#### Notificação ao cliente no canal Clientes 501 — NÃO PASS (ausência explicada por código e dados; não houve tentativa de envio)
+
+- Evidência de ausência: a sessão WhatsApp 501 do piloto não tem qualquer mensagem depois das 14:10:56 WAT (apenas os testes de saudação das 14:07 e 14:10 WAT). No espelho CRM, as últimas mensagens [Clientes 501] do dia são das 14:10 WAT; nenhuma mensagem [Clientes 501] existe na janela dos testes, e todas as mensagens do dia que mencionam #1000127/#1000128 são [Parceiros 050].
+- Causa técnica (código em produção):
+  1. O fluxo de decisão do parceiro no WhatsApp (PartnerReservationCommands, tipo decide) chama AvailabilityApprovalWorkflow::decide, que só altera estados e sincroniza o CRM (KiesseBookingSyncService, que actualiza negócios e não envia WhatsApp). Depois chama AvailabilityApprovalNotification::send.
+  2. AvailabilityApprovalNotification::send só envia e-mail ao endereço da reserva. As duas reservas têm e-mail vazio, pelo que nada é enviado (nem e-mail).
+  3. O único envio WhatsApp ao cliente após aprovação é o job SendApprovedPaymentReference, agendado apenas se state=approved E a reserva tiver meta kiesse_source=whatsapp ou kiesse_whatsapp_web_followup=1. As reservas sintéticas #1000127/#1000128 não têm nenhuma dessas metas (só metas de sincronização CRM), logo o job não foi agendado. jobs = 0 pendentes; não existe meta kiesse_whatsapp_payment_notice.
+  4. Mesmo que fosse agendado, o job exige total > 0 (reservas a 0,00 Kz seriam inelegíveis) e envia uma referência Multicaixa, não um simples aviso de decisão.
+  5. Para a recusa (#1000128) não existe qualquer caminho WhatsApp para o cliente: a notificação de recusa é apenas por e-mail.
+- O utilizador cliente 180 está blocked, sem telefone e com e-mail em domínio example.invalid; contudo, o telefone das reservas é o do piloto autorizado. A ausência não se deve a telefone sintético na reserva nem a falha de entrega: o envio ao 501 simplesmente não está implementado neste caminho para estas reservas.
+- KIESSE_BOOKING_SYNC_TEST_MODE=true (mbanji.ao e CRM) marca as projecções como teste, mas não é a causa: o sincronizador não envia mensagens WhatsApp.
+- storage/logs/laravel-2026-12-20.log: última entrada às 14:56:10; nenhuma entrada entre 14:56 e 15:20 WAT (o fluxo não regista sucesso nem supressão). failed_jobs: 4 registos, todos de 20–22/11/2026, nenhum ligado a estas reservas.
+- **Classificação: NÃO PASS — ausência explicada por lacuna funcional** (não existe notificação WhatsApp ao cliente 501 após decisão do parceiro para reservas sem origem WhatsApp; para recusa não existe em nenhum caso). Não declarar PASS sem evidência de entrega ao 501. Eventual desenvolvimento de aviso ao cliente deve seguir CONFIGURAÇÃO PRIMEIRO e depende de decisão da gestão.
+
+#### Pagamentos, dedupe e integridade
+
+- 0 pagamentos para #1000127/#1000128 (bc_booking_payments); 0 pagamentos criados em 20/12/2026; último pagamento registado em 11/12/2026. 0 referências ProxyPay/Multicaixa associadas (bc_booking_payment_meta sem linhas destas reservas; última referência ProxyPay de 11/12/2026). 0 comprovativos (kiesse_payment_proofs). shadow_has_reference=false nas 4 projecções.
+- Outbox de espelho mbanji.ao → CRM desde 14:50 WAT: 93 eventos, 93 entregues (HTTP 200), 0 falhados, 0 pendentes.
+- kiesse_commercial_handoff_notifications: 0 registos; KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED=false.
+- P3 DESACTIVADO (whatsapp_config com 0 linhas no workspace Mbanji); 0/8 automações activas; kiesse_booking_automation_events vazio; g_proxypay_enable=1 e g_proxypay_sandbox vazio (produção inalterada); mbanji.ao HTTP 200; crm.mbanji.ao/api/health HTTP 200.
+
+#### Proposta de campo dedicado 504 na UI (CONFIGURAÇÃO PRIMEIRO — proposta, não implementada)
+
+- **Onde:** painel mbanji.ao, Admin → Settings → Whatsapp Settings, nova sub-secção «Encaminhamento Comercial Kiesse». Justificação: a mbanji.ao é o único emissor Meta e é onde a decisão de envio é tomada; o CRM apenas regista o evento. No CRM, no máximo, leitura informativa do destino (fase posterior, opcional).
+- **Campos propostos (separados de whatsapp_handoff_number, que continua reservado aos alertas de comprovativos):**
+  - kiesse_commercial_handoff_enabled_clientes_501 e kiesse_commercial_handoff_enabled_parceiros_050 (activação por canal; por omissão desligado);
+  - kiesse_commercial_handoff_target (destino global) e, opcionalmente, override por canal;
+  - kiesse_commercial_handoff_pilot_allowlist (lista de telefones autorizados em piloto);
+  - kiesse_commercial_handoff_template_name e idioma (template UTILITY para fora da janela de 24h).
+- **Validação, permissões e auditoria:** validação E.164 obrigatória no formulário (rejeitar gravação inválida, sem apagar o valor anterior); permissão setting_update (ou permissão específica de administrador); registo de auditoria com utilizador, campo, valor anterior, valor novo, data/hora e IP. Ordem de leitura: painel → .env (transição) → sem destino = não enviar.
+- **Remoção de hardcoding pendente:** defaults do 504 na branch CRM kiesse/commercial-handoff-notify (commercial-handoff.ts, native-mirror.ts, migração 082 não aplicada) e número 504 escrito no código da ferramenta Parceiros contactar_equipa_mbanji.
+- Nada implementado; requer aprovação da gestão. Notificação 504 permanece desligada.
