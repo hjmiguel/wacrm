@@ -683,6 +683,49 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 
 ---
 
+### 5.16 Validação operacional, backup Supabase, alinhamento de segredos e correcção de hóspedes (20/12/2026, 09:50 WAT)
+
+**Âmbito:** execução das acções prioritárias do plano de aceitação operacional (Fases 3, 4 e 5, validação de segredos de sincronização, correcção da divergência no número de hóspedes e confirmação do estado P3 desactivado), sem envio de mensagens reais e sem impacto na operação actual.
+
+**1. Fase 3 — CI/CD e migrations (`hjmiguel/wacrm` e Supabase):**
+- Workflows GitHub Actions em `main` (`e8b334b0`): `CI` (run `50571857131`) e `Migrations` (run `50571857123`) concluídos com `success`.
+- Workflows GitHub Actions na PR #17 (`kiesse/channel-handoff-pilot`, draft, `555361e8`): `CI` (run `50602359535`) e `Migrations` (run `50602359548`) concluídos com `success` (PR mantida em draft até validação de contrato e ensaio interactivo piloto).
+- Base de dados Supabase (`wddeqfxmtucuzlqtpaxg`): migrations até `080_kiesse_handoff_and_template_scope.sql` confirmadas em live (`conversations` com colunas `human_handoff_at`/`human_handoff_by`/`human_handoff_reason`/`ai_autoreply_disabled`; `message_templates` com `kiesse_channel` — 38 `clientes`, 1 `parceiros`; 7 tabelas `kiesse_*` presentes).
+
+**2. Fase 4 — Backup completo e recuperável do Supabase:**
+- Gerado dump lógico completo (`public` + `supabase_migrations`, `pg_dump --no-owner --no-privileges`) comprimido e protegido (`chmod 600`) fora do repositório público (`/workspace/mbanji-backups/supabase-wacrm-20261220.sql.gz`).
+- Integridade validada: `gzip -t` OK, `172.290` bytes (`168,3 KiB`), `8.021` linhas, `45` instruções `CREATE TABLE`, `45` instruções `COPY`, checksum SHA-256 `c2a8e7864de878dac63ca25acab74bfda570d2ddee7d851433df78d44fba4808`.
+
+**3. Fase 5 — Publicação controlada na Hostinger (`crm.mbanji.ao`) e alinhamento de segredos de sincronização:**
+- Publicação Hostinger verificada: build `01a29155-7f52-781c-81cb-9a9e7ad34325` em estado `completed` (`2026-12-20 03:44 WAT`), branch `main`, commit `e8b334b03e904199eaf808a82a9797b009ef9c75`. Saúde live: `GET https://crm.mbanji.ao/api/health` → `HTTP 200` (`database: ok`), `HEAD https://mbanji.ao/` → `HTTP 200`.
+- Segredos de sincronização alinhados e validados por comparação de hash truncado (backups `.env.bak-20261220-secrets` em ambos os lados; nenhum valor exposto):
+  - `mbanji.ao → CRM` (`/api/kiesse/bookings/sync`): `KIESSE_BOOKING_SYNC_SECRET` alinhado em `bc-cms/.env` com o segredo activo em `crm.mbanji.ao` (`len=64`, hash consistente em ambos os lados; assinatura inválida rejeitada com `HTTP 401`).
+  - `CRM → mbanji.ao` (`/api/kiesse/handoff`): `KIESSE_HANDOFF_SYNC_URL` (`https://mbanji.ao/api/kiesse/handoff`) e `KIESSE_HANDOFF_SYNC_SECRET` configurados e alinhados nos dois lados (`len=64`, hash consistente; handshake HMAC validado em live: assinatura inválida → `HTTP 401`, assinatura válida → autenticado e validado pelo contrato sem escrita de lixo). Nota operacional: reiniciar/redeployar o processo Node.js em `crm.mbanji.ao` antes do ensaio interactivo de handoff para garantir recarga das novas variáveis de ambiente em memória.
+  - Restantes segredos partilhados (`KIESSE_MIRROR_SECRET`, `KIESSE_BRAIN_SECRET`, `KIESSE_CRM_BUSINESS_SECRET`, `KIESSE_CRM_DECISION_SECRET`, `KIESSE_CRM_CLIENT_BOOKING_SECRET`): todos confirmados alinhados (`len=64`).
+
+**4. Correcção da divergência no número de hóspedes (`mbanji.ao` / `bc-cms`):**
+- Causas identificadas: (i) `AgentTools.php` e `ClientBookingReview.php` podiam divergir entre `hospedes` e `adultos + criancas` quando ambos eram enviados com sobreposição (ex.: `hospedes=2, adultos=2, criancas=1`); (ii) `SpaceOfferAdapter.php` descartava `dates['adults']`/`dates['children']` e fixava `children=0`; (iii) `KiesseQuoteTokenService.php` ignorava `children` em `calculateOfficialQuote()` enquanto `buildSummaryRows()` incluía `adults + children`.
+- Correcção aplicada (backups `.bak-20261220-guests`, commit local `bc-cms` `2448914`): criado `KiesseGuestNormalizer` garantindo o invariante `adults + children === total_guests` em `AgentTools.php`, `ClientBookingReview.php`, `SpaceOfferAdapter.php` e `KiesseQuoteTokenService.php`.
+- Validação: `php -l` `5/5` sem erros; `10/10` testes unitários de normalização PT/EN; teste integrado em transacção revertida (`SpaceOfferAdapter` + `BookingCoreBridge::quote` + `Space::addToCart` com `hospedes=2, adultos=2, criancas=1`) confirmado com `bc_bookings.total_guests = 3` e `bc_booking_meta` (`adults=2, children=1`) e rollback limpo.
+
+**5. Confirmação P3 desactivado e integridade operacional:**
+- Workspace `reserva@mbanji.ao` no CRM com `whatsapp_config = 0`; todas as `8` automações com `is_active = false`; `KIESSE_BOOKING_SYNC_PILOT_ALLOWLIST` restrita a `1` contacto piloto; ProxyPay produção intacto (`g_proxypay_entity_id = 11367`, `g_proxypay_enable = 1`, `g_proxypay_sandbox = ""`); zero mensagens reais enviadas.
+
+**6. Estado do checklist de aceitação operacional (6/13 concluídos, 7/13 pendentes de testes interactivos no piloto ou aprovação externa Meta):**
+- `[x]` CI/CD e migrations aprovadas
+- `[x]` Backup recuperável da base de dados
+- `[x]` Publicação controlada na Hostinger
+- `[x]` Correcção da divergência no número de hóspedes
+- `[x]` Validação dos segredos de sincronização
+- `[x]` Confirmação de que o P3 permanece desactivado
+- `[ ]` Aprovação de reserva pelo parceiro *(ensaio interactivo no telemóvel piloto)*
+- `[ ]` Recusa de reserva pelo parceiro *(ensaio interactivo no telemóvel piloto)*
+- `[ ]` Referência Multicaixa após aprovação, em modo de teste *(ensaio interactivo no piloto)*
+- `[ ]` Transferência para atendimento humano *(ensaio interactivo no piloto após recarga do processo Node.js em `crm.mbanji.ao`)*
+- `[ ]` Devolução da conversa à IA *(ensaio interactivo no piloto)*
+- `[ ]` Ausência de mensagens duplicadas *(confirmação em tráfego interactivo piloto)*
+- `[ ]` Aprovação dos quatro templates Meta *(submissão e aprovação externa na Meta)*
+
 ## 6. Plano de execução restante — ordem obrigatória
 
 **Estado das etapas (19/12/2026):**
@@ -1090,5 +1133,6 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 - [PR #16 — quote_event v1 no espelho nativo](https://github.com/hjmiguel/wacrm/pull/16).
 
 - Revisão 5.15 (20/12/2026, 03:50 WAT): registada a conclusão do desenvolvimento técnico restante do plano — CRM publicado em `main` (`e8b334b0`, 2.107/2.107 testes Vitest, build 62/62 páginas) com `deal_stage_changed`, migração Supabase `080` (38 templates Clientes + 1 Parceiros + colunas de handoff), pausa automática de IA em handoff humano, painel de métricas `quote_event`, 5 automações Kiesse alinhadas (inactivas), templates Meta pendentes e manual de operação/cutover/rollback; na `mbanji.ao`, endpoint HMAC `/api/kiesse/handoff` + guardas Clientes/Parceiros (16/16 testes isolados), activação piloto de `KIESSE_BOOKING_SYNC_ENABLED=true` e versionamento Git local seguro de `bc-cms` (`6595e31`, 116 ficheiros, 0 sensíveis) (secção 5.15).
+- Revisão 5.16 (20/12/2026, 09:50 WAT): registadas a validação CI/CD e migrations (runs verdes em `main` `e8b334b0` e PR #17 `555361e8`, migrations Supabase até `080`), o backup lógico recuperável do Supabase (`168,3 KiB`, `45` tabelas, `gzip -t` OK, SHA-256 verificado), a confirmação da publicação controlada na Hostinger (`01a29155-7f52-781c-81cb-9a9e7ad34325`), o alinhamento e validação HMAC dos segredos de sincronização (`KIESSE_BOOKING_SYNC_SECRET` e `KIESSE_HANDOFF_SYNC_*`), a correcção da divergência no número de hóspedes em `bc-cms` (`KiesseGuestNormalizer`, commit local `2448914`, 10/10 unitários + teste integrado em transacção revertida), a confirmação de P3 desactivado (`whatsapp_config = 0`, 8/8 automações inactivas, ProxyPay `11367` intacto) e o estado actualizado do checklist de aceitação (`6/13` concluídos, `7/13` aguardando ensaio interactivo piloto e aprovação Meta) (secção 5.16).
 
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
