@@ -1475,3 +1475,37 @@ Verificação executada seguindo a regra permanente **CONFIGURAÇÃO PRIMEIRO**,
 2. No painel `mbanji.ao` → `Admin → Settings → Whatsapp Settings` → «Encaminhamento Comercial Kiesse», repor `kiesse_commercial_handoff_enabled_clientes_501 = 0` e `kiesse_commercial_handoff_enabled_parceiros_050 = 0` e gravar (rollback < 10 s, com auditoria). Confirmar depois na BD que ambas estão a `0`.
 3. Se o ensaio tiver pausado o canal 501 do piloto, retomar o canal no CRM.
 4. Não limpar a allowlist nem alterar destinos, P3 ou automações. As decisões `#1000129`/`#1000130` continuam reservadas ao Heitor, pelo método oficial de autenticação do 050 após as 00:00 WAT de 21/12/2026.
+
+### 5.25 Resumo instrucional pós-pedido de reserva no WhatsApp Clientes e campo editável «Próximos passos» — 20/12/2026 (19:40–20:00 WAT)
+
+Pedido do Heitor (20/12/2026): a mensagem enviada ao cliente depois de «Confirmar pedido» (exemplo `#1000131`) era curta (4 linhas) e devia passar a ser um resumo completo e instrucional, no estilo Booking.com. Proposta aprovada; implementação feita apenas na `mbanji.ao` (`bc-cms`), sem envios reais.
+
+#### 1. Inventário (Configuração Primeiro)
+- A mensagem pós-pedido é gerada de forma determinística em `modules/Whatsapp/Services/AgentService.php` (ramo `kreview:confirm` do `ClientBookingReview`), com texto fixo de 4 linhas, e segue como **legenda da foto** da oferta (limite Meta de 1024 caracteres; `WhatsappClient::sendImage` trunca silenciosamente a 1024).
+- Não existia nenhum campo no painel para editar esse texto.
+- Outra mensagem pós-reserva existente: `KiesseSiteBookingNotificationService` (reservas feitas no site → WhatsApp), com formato próprio e formal, desactivada por omissão e que exclui reservas de origem WhatsApp/CRM. Ficou **fora do âmbito** (não alterada).
+
+#### 2. O que exigiu desenvolvimento
+- **Novo** `modules/Whatsapp/Services/KiesseBookingSummaryFormatter.php`: formatador dedicado e factual (cabeçalho com número real e estado; `Alojamento`/`Serviço` com localização; `Estadia`/`Detalhes` por vertente — `space`/`hotel`/`car` com check-in/check-out ou início/fim e noites/dias, quarto e quantidade em hotel, hora/duração/quantidade em boat, datas e pessoas em tour/event; `Titular` com nome e contactos do próprio titular quando existem; `Resumo de valores` com subtotal/taxas só se taxas > 0 e total em formato pt-AO; `Próximos passos`). Omite linhas e separadores de campos vazios.
+- `ClientBookingReview::prepare`: guarda na cache da revisão (`summary_meta`) os metadados factuais (título, localização da oferta, datas, hóspedes/adultos/crianças, quarto e nome do quarto, quantidade, hora/duração, nome do titular, subtotal, taxas, total). Revisões em cache anteriores à alteração usam um fallback factual a partir do input guardado e do total cotado.
+- `AgentService`: após criação bem-sucedida do pedido, usa o formatador. **Limite de legenda:** se o resumo tiver ≤ 1024 caracteres, segue como legenda da foto (comportamento actual); se exceder 1024, a foto é enviada com a legenda curta `*Pedido de reserva registado — #<id>*` e o resumo completo segue logo a seguir como mensagem de texto (evita truncagem silenciosa). Texto total limitado a 4096 caracteres.
+- **Novo parâmetro editável** `kiesse_booking_summary_next_steps` em `Admin → Settings → Whatsapp Settings`, subsecção **«Resumo de Pedido de Reserva (WhatsApp Clientes)»**, pré-preenchido com o texto por omissão aprovado (4 passos). Validação em `KiesseSettingsManager`: máximo 450 caracteres (acima disso é rejeitado e o valor anterior é preservado), vazio repõe o texto por omissão, remoção de HTML e caracteres de controlo; permissão `setting_update` (já exigida pelo `SettingsController`); auditoria em `kiesse_setting_audit_logs`. Chave omitida do formulário preserva o valor anterior; `whatsapp_handoff_number` e restantes definições Kiesse protegidos como antes. O valor por omissão é aplicado pelo getter (não foi escrito na tabela de settings).
+
+#### 3. Ficheiros, backups e commit
+- Criado: `modules/Whatsapp/Services/KiesseBookingSummaryFormatter.php`.
+- Editados: `ClientBookingReview.php`, `AgentService.php`, `Crm/KiesseSettingsManager.php`, `SettingClass.php`, `Views/admin/settings/whatsapp.blade.php`.
+- Backups `.bak-20261220-booking-summary` dos 5 ficheiros editados (ignorados pelo git).
+- Commit local em `bc-cms`: `388c097` (sem push).
+
+#### 4. Testes isolados (sem envios à Meta, sem reservas criadas, escritas em transacção revertida)
+- `php -l`: 6/6 ficheiros sem erros; vista Blade compila e renderiza com a nova subsecção e o texto por omissão pré-preenchido.
+- Suite do resumo: **49/49 PASS** — exemplo `#1000131` (hotel, 28/12/2026–30/12/2026, 2 noites, 2 pessoas, quarto, subtotal/taxas/total) com **678 caracteres**; casos com e sem taxas (incluindo cêntimos); vertentes hotel, boat, tour, event e car; estado diferente de `AGUARDA_CONFIRMACAO_PARCEIRO`; omissão limpa de campos vazios; fallback de revisão antiga; detecção de texto > 1024 e legenda curta; bloco de 450 caracteres continua ≤ 1024 (897); leitura, validação, fallback e auditoria de `kiesse_booking_summary_next_steps`.
+- Regressão `KiesseSettingsManager` / encaminhamento 504 / aviso 501: **22/22 PASS**.
+- Nota operacional: as escritas de teste revertidas deixaram em cache (`rememberForever`) o valor de teste da nova chave, que ainda não existia na BD; a cache dessa chave (e da chave de template usada no teste) foi limpa e confirmou-se que o getter devolve o texto por omissão. A BD ficou sem linha para a nova chave e sem novos registos de auditoria.
+
+#### 5. Integridade
+- Nenhuma mensagem WhatsApp nem e-mail enviado; nenhuma reserva criada; `#1000129` (`approval_id=43`) e `#1000130` (`approval_id=44`) continuam `pending`.
+- Flags inalteradas: encaminhamento comercial 504 por canal mantém o estado temporário do ensaio piloto com allowlist estrita; `kiesse_client_decision_notify_enabled = 0`; `whatsapp_handoff_number` vazio/intacto; `kiesse_commercial_handoff_notifications = 0`; `kiesse_client_decision_notifications = 0`. P3 e automações do CRM não foram tocados. `mbanji.ao` em `HTTP 200`; página de definições responde `HTTP 302` (redirecção para login, esperado sem sessão).
+
+#### 6. Rollback
+- `git revert 388c097` em `bc-cms` (ou repor os 5 ficheiros `.bak-20261220-booking-summary` e remover o formatador) + `php artisan view:clear`.
