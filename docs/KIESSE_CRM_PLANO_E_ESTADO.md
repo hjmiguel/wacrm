@@ -575,6 +575,56 @@ Após aprovação do proprietário em 20/12/2026 às 01:46 WAT («Avança»), fo
   - Linha de teste apagada no fim: `kiesse_quote_events=0`.
 - **Estado final verificado:** `https://mbanji.ao` `HTTP 200`; `https://crm.mbanji.ao/api/health` `HTTP 200`; token de cotação inexistente → `HTTP 404`; `whatsapp_config` com **0 linhas** no workspace Mbanji (a única linha existente pertence a outro workspace, inalterada); `kiesse_quote_events=0`; `kiesse_quote_tokens=0`; `bc_bookings=110` (baseline); `kiesse_crm_mirror_outbox=645` (baseline); 0 registos de aviso WhatsApp pós-reserva web; ProxyPay (`11367`) e titularidade Meta (`501`/`050`) intocados; zero mensagens WhatsApp enviadas a terceiros.
 
+### 5.13 P1.V — Ligação do carrossel piloto ao visualizador só de leitura (CTA URL «Ver opção») (20/12/2026, 02:15–02:25 WAT)
+
+Após a instrução do proprietário em 20/12/2026 às 02:14 WAT («Continuar»), foi ligado o carrossel piloto da Kiesse Clientes na `mbanji.ao` ao visualizador estritamente só de leitura (`/kiesse/cotacao/{token}`), com a verificação obrigatória de `KIESSE_QUOTE_VIEWER_ENABLED` e `KIESSE_QUOTE_VIEWER_PILOT_ALLOWLIST` na emissão de tokens. A limitação registada na secção 5.12 (allowlist do visualizador ainda não lida pelo código) fica assim resolvida.
+
+**Ficheiros e backups (`.bak-20261220-carousel`, cópias idênticas antes da edição):**
+
+| Ficheiro | Alteração |
+|---|---|
+| `modules/Whatsapp/Services/KiesseQuoteTokenService.php` (backup `.bak-20261220-carousel`) | Novos `isEnabledForPhone(?string $phone): bool`, `normalizePilotPhone()` e `issueForViewer(...)` (emite apenas se a guarda aceitar o contacto; caso contrário lança excepção sem escrever nada). `issue()` mantém-se inalterado para usos internos/administrativos. |
+| `modules/Whatsapp/Services/Offers/QuoteViewerCarousel.php` (**novo**) | Constrói e envia a apresentação com visualizador: carrossel CTA URL (2–6 cartões) ou mensagem `cta_url` isolada (1 oferta); uma única mensagem; limpeza dos tokens emitidos se a emissão ou o envio falhar. |
+| `modules/Whatsapp/Services/AgentTools.php` (backup `.bak-20261220-carousel`) | Em `pesquisar_ofertas`, dentro do bloco piloto do carrossel (piloto + `storage/app/kiesse-carousel-pilot.enabled` + dedupe por evento de entrada), chama primeiro `QuoteViewerCarousel::tryPresent(...)`; se devolver `null`, segue exactamente o código anterior. Passa `data_inicio`/`data_fim` da pesquisa como parâmetros da cotação quando existem. |
+| `modules/Whatsapp/Controllers/KiesseQuoteViewerController.php` (backup `.bak-20261220-carousel`) | Reversão imediata: com `enabled !== true`, `GET /kiesse/cotacao/{token}` e `POST …/revalidar` respondem `HTTP 410` («Visualização indisponível») sem ler a cotação, mantendo os cabeçalhos de segurança. |
+
+**Guarda de bandeira + allowlist (`isEnabledForPhone`):**
+- Exige `config('kiesse_quote_viewer.enabled') === true`.
+- Exige allowlist **não vazia**; allowlist vazia **nega todos** (padrão seguro em modo piloto).
+- Compara apenas dígitos: `+244 …`, `244…`, `00 244…`, com espaços, e o formato local de 9 dígitos (prefixado com `244`).
+- Allowlist actual: apenas o `<parceiro piloto autorizado>` (1 entrada). O fluxo do carrossel só emite tokens através de `issueForViewer()`, que aplica a mesma guarda.
+- A abertura de uma ligação já emitida depende do token opaco e da bandeira global; a allowlist controla **quem recebe** ligações.
+
+**Comportamento por caso:**
+- **Piloto autorizado, bandeira ligada, 2–6 ofertas elegíveis:** 1 token opaco por cartão e **uma** mensagem `interactive` `type=carousel` (Graph API `v26.0`), com todos os cartões `type: cta_url`, cabeçalho de imagem HTTPS, corpo do cartão ≤ 160 caracteres (título, localização, «Desde … Kz») e `action: {name: 'cta_url', parameters: {display_text: 'Ver opção', url: 'https://mbanji.ao/kiesse/cotacao/{token}'}}`. Sem botões `quick_reply` (os dois modelos nunca se misturam) e sem segunda mensagem.
+- **Piloto autorizado, bandeira ligada, 1 oferta elegível:** **uma** mensagem `interactive` `type: cta_url` com imagem de cabeçalho e botão «Ver opção» para `https://mbanji.ao/kiesse/cotacao/{token}`.
+- **Oferta sem imagem HTTPS válida:** usa imagem segura de fallback (logótipo público Mbanji em `https://mbanji.ao/uploads/...`, `HTTP 200`), sem partir o carrossel.
+- **Bandeira desligada, contacto fora da allowlist, ou falha na emissão de tokens:** `tryPresent` devolve `null` sem emitir tokens (ou apaga os tokens parciais) e mantém-se exactamente a apresentação anterior. Depois de a chamada à Meta ser feita, nunca há reenvio nem queda para a apresentação anterior (evita duplicados); em envio não confirmado, os tokens emitidos são apagados.
+- O dedupe existente por evento de entrada (`kiesse:carousel:<hash>`) continua a impedir apresentações repetidas do mesmo evento.
+
+**Validação isolada (transacção revertida, cliente HTTP da Meta simulado com `Http::fake`; zero chamadas reais à Meta): 35/35 aprovados.**
+
+| Verificação | Resultado |
+|---|---|
+| `isEnabledForPhone` — piloto em 6 formatos (internacional, `+`, espaços, local de 9 dígitos, `00`) | Aceite |
+| Números fora da allowlist, vazio/nulo, allowlist vazia | Rejeitados |
+| `enabled=false` (incluindo piloto) | Rejeitado |
+| `issueForViewer` para contacto fora da allowlist | Recusado, 0 linhas criadas |
+| Carrossel multi-oferta via `AgentTools::call('pesquisar_ofertas')` — `space`, `hotel`, `tour`, `boat`, `car` | `carousel_cta_url`, 6 cartões, 1 chamada Meta simulada, todos os cartões `cta_url` «Ver opção», URL sem dados pessoais, sem `quick_reply`; todas as ligações abertas `HTTP 200` com `noindex`/`no-referrer`, sem link `wa.me` e sem botão de reserva |
+| Oferta isolada — `event` (única oferta publicada) e `space` (1 oferta) | `single_cta_url`, 1 mensagem `cta_url` «Ver opção», ligação aberta `HTTP 200` |
+| Cartões 2, 3 e 6; limite de 6 com mais ofertas | Conforme |
+| Fallback de imagem | Imagem segura `HTTP 200` |
+| Dedupe do mesmo evento | 1 única mensagem; segunda chamada `already_presented` |
+| Reversão: ligação emitida com bandeira ligada → `200`; com `enabled=false` → `GET` e `revalidar` `410`; bandeira religada → `200` | Conforme |
+| `enabled=false` (piloto) — `space`, `car` | Carrossel anterior com `quick_reply`, 0 tokens |
+| Contacto fora da allowlist — `space`, `car` | Apresentação anterior (fotos/lista), nenhum `cta_url`, 0 tokens |
+| Falha na emissão (anúncios inexistentes) | Fallback para apresentação anterior, 0 tokens, 0 chamadas |
+| `php -l` nos 4 ficheiros | Sem erros |
+
+**Limpeza e estado final:** `kiesse_quote_tokens=0`; `bc_bookings=110`, `bc_booking_payments=15`, `kiesse_crm_mirror_outbox=645`, `jobs=0` (baseline inalterado); `https://mbanji.ao` `HTTP 200`; `https://crm.mbanji.ao/api/health` `HTTP 200`; token inexistente `HTTP 404`. ProxyPay (`11367`), `whatsapp_config` e titularidade Meta (`501`/`050`) intocados; zero mensagens WhatsApp reais enviadas; ficheiros temporários de teste removidos do servidor.
+
+**Limitações:** a validação foi simulada (payload e abertura das ligações verificados sem envio real); falta ainda o teste interactivo real no WhatsApp do piloto (recepção do carrossel CTA URL e da mensagem isolada no dispositivo). O limite de 6 cartões mantém o do carrossel piloto anterior (a Meta permite até 10).
+
 ### 5.6 Histórico antes da centralização
 
 Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identificação por telefone, autenticação por e-mail, consultas à conta, confirmação/recusa, consultas de anúncios e receitas e gestão limitada de preço/disponibilidade. Worker dedicado, allowlist privada e fila com idempotência. O canal Clientes foi preservado. São capacidades do percurso existente na Mbanji, não prova de que já foram transferidas ao CRM. Verificar funcionalidades equivalentes durante a migração, incluindo boas-vindas após autenticação e redireccionamento para WhatsApp.
@@ -599,7 +649,7 @@ Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identifica
 | P0.2 — Testes interactivos (botões do painel e do WhatsApp do piloto) | Parcial — pendente de reautenticação do piloto no WhatsApp 050 e de cenário isolado com total positivo |
 | P0.3 — Multicaixa em ProxyPay Sandbox | Gate técnico cumprido (19/12 14:55 WAT — secção 5.5); falta apenas o resumo WhatsApp autorizado no fecho interactivo de P0.2 |
 | P1 — Fluxos e automações CRM | Configurada em rascunho/inactiva (19/12 15:18 WAT — secção 5.8); pendentes canais/caixa de entrada no painel, medição do espelho e ensaio em modo sombra |
-| P1.V — Visualizador interactivo Kiesse | P1.V.0 concluído (secção 5.9); P1.V.1 + P1.V.2 read-only implementados e validados em isolamento (19/12, 20:36 WAT — secção 5.10); frentes P1.V.3 validadas em isolamento (20/12, 01:47 WAT — secção 5.11); `quote_event` v1 publicado no CRM (PR #16, `7c894ca5`) e 3 bandeiras P1.V activas na mbanji.ao só para o piloto autorizado (20/12, 01:50 WAT — secção 5.12); pendentes ligação do visualizador ao carrossel piloto (com verificação da allowlist na emissão de tokens) e testes interactivos |
+| P1.V — Visualizador interactivo Kiesse | P1.V.0 concluído (secção 5.9); P1.V.1 + P1.V.2 read-only implementados e validados em isolamento (19/12, 20:36 WAT — secção 5.10); frentes P1.V.3 validadas em isolamento (20/12, 01:47 WAT — secção 5.11); `quote_event` v1 publicado no CRM (PR #16, `7c894ca5`) e 3 bandeiras P1.V activas na mbanji.ao só para o piloto autorizado (20/12, 01:50 WAT — secção 5.12); carrossel piloto ligado ao visualizador só de leitura com CTA URL «Ver opção» e guarda de bandeira + allowlist na emissão de tokens, validado em isolamento 35/35 (20/12, 02:25 WAT — secção 5.13); pendente teste interactivo real no WhatsApp do piloto |
 | P2 — Jornada completa de reservas, pagamentos e notificações | Parcial |
 | P3 — Transferência controlada do emissor, consolidação e expansão | Pendente |
 
@@ -727,7 +777,7 @@ flowchart TD
 
 - [x] Cabeçalho com fotografia real do anúncio, galeria interactiva com fallback visual Mbanji para anúncios sem fotos, localização, características, comodidades e condições reais da BD. *(Implementado e validado em 19/12, 20:36 WAT — secção 5.10.)*
 - [x] Apresentar datas/horas, ocupação/unidades/quarto/duração/sessão e detalhe oficial em AOA (subtotal + taxas = total oficial) sem botões de reserva nem logo clicável do WhatsApp. *(Implementado e validado em 19/12, 20:36 WAT — secção 5.10.)*
-- [ ] Acções: «Ver fotos», «Pedir reserva» e «Voltar à Kiesse». Não imprimir URLs; usar botões com destino validado. Não pedir a mesma informação já recolhida no WhatsApp. CTA URL directo por cartão; uma opção isolada usa uma mensagem com CTA URL; manter a apresentação anterior como fallback de configuração, sem emitir os dois modelos simultaneamente.
+- [ ] Acções: «Ver fotos», «Pedir reserva» e «Voltar à Kiesse». *(Carrossel piloto ligado ao visualizador com CTA URL «Ver opção» por cartão e mensagem `cta_url` para oferta isolada, com fallback para a apresentação anterior e sem emitir os dois modelos em simultâneo — validado em isolamento em 20/12, 02:25 WAT, secção 5.13. Por decisão de produto de 19/12, a página é só de leitura: sem «Pedir reserva» nem logo WhatsApp.)* Não imprimir URLs; usar botões com destino validado. Não pedir a mesma informação já recolhida no WhatsApp. CTA URL directo por cartão; uma opção isolada usa uma mensagem com CTA URL; manter a apresentação anterior como fallback de configuração, sem emitir os dois modelos simultaneamente.
 - [ ] Alojamentos: noites, capacidade, check-in/out, fotos, regras; hotéis: tipos de quarto, unidades, ocupação, condições e tarifas; tours: datas, duração, ponto de encontro e capacidade; eventos: sessão, data e bilhetes; barcos: duração, dia/hora, passageiros e condições; Rent-a-Car: datas, local, categoria e quantidade. Regras e campos devem corresponder ao catálogo real.
 - [ ] Validar iOS/Android (navegador interno quando suportado), WhatsApp Web e desktop. A abertura dentro da aplicação depende do cliente/dispositivo; não prometer capacidade de forçar um webview.
 
@@ -743,7 +793,7 @@ flowchart TD
 
 | Teste | Critério de aceitação |
 |---|---|
-| CTA de cada cartão | Abre directamente a cotação correcta; sem mensagem adicional duplicada; seis categorias e caso de oferta única |
+| CTA de cada cartão | Abre directamente a cotação correcta; sem mensagem adicional duplicada; seis categorias e caso de oferta única | *(Payload e abertura `HTTP 200` validados em isolamento nas seis categorias, incluindo oferta única — secção 5.13; CTA real no dispositivo do piloto ainda por validar.)*
 | Mídia | Fotografia real no topo, galeria e alternativa segura sem imagem; conteúdo correcto em mobile/Web |
 | Link | Expiração, revogação, token adulterado, acesso cruzado e partilha não autenticada rejeitados quando exigem dados privados/escrita |
 | Preço | Subtotal + taxas = total oficial em AOA; alteração do preço invalida confirmação anterior; sem dados inventados |
@@ -752,7 +802,7 @@ flowchart TD
 | Pagamento | Sem referência antes da aprovação; ensaio positivo exclusivamente em sandbox; bloqueio após recusa/expiração |
 | CRM | Um evento lógico por transição; upsert de cartão, histórico correlacionado e ausência de duplicação de emissor |
 | Segurança | Identidade, anti-auto-reserva, isolamento de conta, CSRF, rate limit e logs sanitizados |
-| Reversão | Flag proposta `KIESSE_QUOTE_VIEWER_ENABLED` desligada restaura o carrossel anterior; links expirados têm fallback, sem afectar reservas ou canais |
+| Reversão | Flag proposta `KIESSE_QUOTE_VIEWER_ENABLED` desligada restaura o carrossel anterior; links expirados têm fallback, sem afectar reservas ou canais | *(Validado em isolamento em 20/12, 02:25 WAT — secção 5.13: com a flag desligada o carrossel anterior é mantido, 0 tokens são emitidos e as ligações já emitidas respondem `410`; contactos fora da allowlist também mantêm a apresentação anterior.)*
 
 - [ ] Publicar por PR, com revisão e testes; flag desligada por omissão, activar exclusivamente para o `<parceiro piloto autorizado>` após GO técnico e backup selectivo. Não activar novos números ou produção de pagamento.
 - [ ] Validar CTA real, percurso de leitura e confirmação de teste revertida, seis categorias e regressão do canal Parceiros. Registar versões, evidências e limitações. Só expandir após aceitação, em lotes autorizados.
@@ -959,7 +1009,7 @@ A PR #13 está integrada e publicada em `crm.mbanji.ao`, activa apenas para o pi
 4. ~~Configurar ProxyPay Sandbox dedicado quando a credencial estiver disponível.~~ *(Concluído em 19/12, 14:55 WAT — entidade temporária `30037` validada em isolamento total, secção 5.5.)*
 5. Validar referência única após aprovação, callback e sincronização efectiva nos pipelines Clientes e Parceiros.
 6. Actualizar a PR #9 com evidências, ~~consolidar os fluxos nativos em rascunho (P1)~~ *(configuração P1 em rascunho concluída em 19/12, 15:18 WAT — secção 5.8)* e definir a janela autorizada de cutover 050.
-7. ~~Iniciar P1.V.0–P1.V.2 (visualizador read-only)~~ *(concluído e validado em isolamento em 19/12, 20:36 WAT com `KIESSE_QUOTE_VIEWER_ENABLED=false`, em modo estritamente só de leitura sem botão de reserva nem logo WhatsApp — secção 5.10)*; avançar para unificação do `CrmClientBookingService` (incluindo Rent-a-Car + cotação oficial), suporte a `quote_event` no receptor do CRM e notificação WhatsApp nas reservas do site `mbanji.ao`. *(três frentes concluídas em isolamento em 20/12, 01:47 WAT — secção 5.11; `quote_event` v1 publicado no CRM e bandeiras P1.V activadas só para o piloto autorizado em 20/12, 01:50 WAT — secção 5.12)*
+7. ~~Iniciar P1.V.0–P1.V.2 (visualizador read-only)~~ *(concluído e validado em isolamento em 19/12, 20:36 WAT com `KIESSE_QUOTE_VIEWER_ENABLED=false`, em modo estritamente só de leitura sem botão de reserva nem logo WhatsApp — secção 5.10)*; avançar para unificação do `CrmClientBookingService` (incluindo Rent-a-Car + cotação oficial), suporte a `quote_event` no receptor do CRM e notificação WhatsApp nas reservas do site `mbanji.ao`. *(três frentes concluídas em isolamento em 20/12, 01:47 WAT — secção 5.11; `quote_event` v1 publicado no CRM e bandeiras P1.V activadas só para o piloto autorizado em 20/12, 01:50 WAT — secção 5.12; carrossel piloto ligado ao visualizador com CTA URL «Ver opção» e guarda de allowlist em 20/12, 02:25 WAT — secção 5.13)*; próximo passo: teste interactivo real no WhatsApp do piloto.
 8. Só depois considerar a migração do 501 e expansão para todos os parceiros.
 
 Em paralelo, completar as configurações nativas e a reconciliação de eventos sem envio (P1). Manter o 501, o 050 e a operação actual até que os critérios sejam cumpridos.
@@ -989,7 +1039,8 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 
 - Revisão P1.V.3 (20/12/2026): concluídas e validadas em isolamento na `mbanji.ao` as 3 frentes aprovadas (unificação do `CrmClientBookingService` com Rent-a-Car e preço oficial `BookingCoreBridge::quote`; emissão de `quote_event` v1 no outbox alinhada com `kiesse/quote-event-mirror`; auditoria do checkout autenticado e aviso WhatsApp pós-reserva web atrás de bandeira), com 24/24 testes aprovados em transacção revertida, `php -l` 10/10, todas as bandeiras em `false` por omissão e base no baseline (secção 5.11).
 
-- Revisão 5.12 (20/12/2026, 01:55 WAT): registada a publicação do `quote_event` v1 no CRM ([PR #16](https://github.com/hjmiguel/wacrm/pull/16), squash-merge em `main` [`7c894ca5`](https://github.com/hjmiguel/wacrm/commit/7c894ca51d5b80e612d55860d2f667488d020b4c), deploy Hostinger `01a290eb-f777-7ec8-9a2e-2e5f952f36db` concluído), a aplicação da migration `079_kiesse_quote_events.sql` no Supabase, a activação das três bandeiras P1.V na `mbanji.ao` exclusivamente para o piloto autorizado (`<parceiro piloto autorizado>`) com backup `.env.bak-20261220-p1v-pilot`, a validação em vivo do receptor (`401` sem assinatura/assinatura inválida, `200` assinado, replay idempotente, linha de teste removida) e a limitação de que a allowlist do visualizador ainda não é verificada pelo código.
+- Revisão 5.12 (20/12/2026, 01:55 WAT): registada a publicação do `quote_event` v1 no CRM ([PR #16](https://github.com/hjmiguel/wacrm/pull/16), squash-merge em `main` [`7c894ca5`](https://github.com/hjmiguel/wacrm/commit/7c894ca51d5b80e612d55860d2f667488d020b4c), deploy Hostinger `01a290eb-f777-7ec8-9a2e-2e5f952f36db` concluído), a aplicação da migration `079_kiesse_quote_events.sql` no Supabase, a activação das três bandeiras P1.V na `mbanji.ao` exclusivamente para o piloto autorizado (`<parceiro piloto autorizado>`) com backup `.env.bak-20261220-p1v-pilot`, a validação em vivo do receptor (`401` sem assinatura/assinatura inválida, `200` assinado, replay idempotente, linha de teste removida) e a limitação de que a allowlist do visualizador ainda não é verificada pelo código *(resolvida em 20/12, 02:25 WAT — secção 5.13)*.
+- Revisão 5.13 (20/12/2026, 02:25 WAT): registada a ligação do carrossel piloto da Kiesse ao visualizador só de leitura na `mbanji.ao` (CTA URL «Ver opção» em carrossel de 2–6 cartões e em mensagem `cta_url` isolada), a guarda `isEnabledForPhone` (bandeira + allowlist, allowlist vazia nega todos) aplicada por `issueForViewer()`, a reversão imediata (`410` nas ligações emitidas com a flag desligada), backups `.bak-20261220-carousel`, validação isolada 35/35 com Meta simulada, base no baseline e zero mensagens reais (secção 5.13).
 - [PR #16 — quote_event v1 no espelho nativo](https://github.com/hjmiguel/wacrm/pull/16).
 
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
