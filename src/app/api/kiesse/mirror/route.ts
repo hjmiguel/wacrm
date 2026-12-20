@@ -42,6 +42,24 @@ export async function POST(request: Request) {
   // The only side effect is the transaction below. Never call an AI,
   // outbound API, automation engine, or Meta webhook from this route.
   try {
+    if (event.event_type === 'quote_event') {
+      const { data, error } = await supabaseAdmin().rpc('mirror_kiesse_quote_event', {
+        p_account_id: config.accountId,
+        p_phone_number_id: event.phone_number_id,
+        p_schema_version: event.schema_version,
+        p_action: event.action,
+        p_quote_id: event.quote_id,
+        p_booking_id: event.booking_id,
+        p_category: event.category,
+        p_object_id: event.object_id,
+        p_channel: event.channel,
+        p_contact_phone_hash: event.contact_phone_hash,
+        p_occurred_at: event.occurred_at,
+      })
+      if (error || !data) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+      return Response.json(data)
+    }
+
     if (event.event_type === 'status') {
       const { data, error } = await supabaseAdmin().rpc('mirror_kiesse_status', {
         p_account_id: config.accountId,

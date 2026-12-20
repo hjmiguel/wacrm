@@ -29,7 +29,42 @@ export type MirrorStatusEvent = {
   created_at: string
 }
 
-export type MirrorEvent = MirrorMessageEvent | MirrorStatusEvent
+export const QUOTE_EVENT_ACTIONS = ['quote_viewed', 'quote_expired', 'booking_requested'] as const
+export type QuoteEventAction = (typeof QUOTE_EVENT_ACTIONS)[number]
+
+export const QUOTE_EVENT_CATEGORIES = ['space', 'hotel', 'tour', 'event', 'boat', 'car'] as const
+export type QuoteEventCategory = (typeof QUOTE_EVENT_CATEGORIES)[number]
+
+export type MirrorQuoteEvent = {
+  event_type: 'quote_event'
+  schema_version: 1
+  phone_number_id: string
+  action: QuoteEventAction
+  quote_id: string
+  booking_id: number | null
+  category: QuoteEventCategory
+  object_id: number
+  channel: string
+  contact_phone_hash: string
+  occurred_at: string
+}
+
+export type MirrorEvent = MirrorMessageEvent | MirrorStatusEvent | MirrorQuoteEvent
+
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
+const MIN_EVENT_MS = Date.UTC(2020, 0, 1)
+const MAX_POSITIVE_INT = 999_999_999_999
+
+function parseIsoUtcTimestamp(value: unknown, now: number): string | null {
+  if (typeof value !== 'string' || !ISO_UTC_RE.test(value)) return null
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms) || ms < MIN_EVENT_MS || ms > now + 300000) return null
+  return new Date(ms).toISOString()
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= MAX_POSITIVE_INT
+}
 
 function parsePhoneIds(env: Readonly<Record<string, string | undefined>>): string[] {
   const raw = [env.KIESSE_MIRROR_PHONE_NUMBER_IDS ?? '', env.KIESSE_MIRROR_PHONE_NUMBER_ID ?? '']
@@ -70,12 +105,38 @@ export function parseMirrorEvent(raw: Uint8Array, allowedPhoneIds: string | read
   try {
     const event = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
     if (!event || typeof event !== 'object' || Array.isArray(event) ||
-        typeof event.phone_number_id !== 'string' || !allowed.includes(event.phone_number_id) ||
-        typeof event.wamid !== 'string' || !/^wamid\.[A-Za-z0-9_+\/=-]{1,506}$/.test(event.wamid) ||
-        typeof event.created_at !== 'string' ||
-        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(event.created_at)) return null
-    const created = Date.parse(event.created_at)
-    if (!Number.isFinite(created) || created < Date.UTC(2020, 0, 1) || created > now + 300000) return null
+        typeof event.phone_number_id !== 'string' || !allowed.includes(event.phone_number_id)) return null
+
+    if (event.event_type === 'quote_event') {
+      const occurredAt = parseIsoUtcTimestamp(event.occurred_at, now)
+      if (!occurredAt) return null
+      if (event.schema_version !== 1) return null
+      if (typeof event.action !== 'string' || !(QUOTE_EVENT_ACTIONS as readonly string[]).includes(event.action)) return null
+      if (typeof event.quote_id !== 'string' || !/^[A-Za-z0-9._:-]{4,128}$/.test(event.quote_id)) return null
+      if (event.booking_id !== undefined && event.booking_id !== null && !isPositiveInt(event.booking_id)) return null
+      if (typeof event.category !== 'string' || !(QUOTE_EVENT_CATEGORIES as readonly string[]).includes(event.category)) return null
+      if (!isPositiveInt(event.object_id)) return null
+      if (typeof event.channel !== 'string' || !/^[a-z0-9._-]{2,64}$/.test(event.channel)) return null
+      if (typeof event.contact_phone_hash !== 'string' || !/^[a-f0-9]{16,128}$/i.test(event.contact_phone_hash)) return null
+
+      return {
+        event_type: 'quote_event',
+        schema_version: 1,
+        phone_number_id: event.phone_number_id,
+        action: event.action as QuoteEventAction,
+        quote_id: event.quote_id,
+        booking_id: event.booking_id ?? null,
+        category: event.category as QuoteEventCategory,
+        object_id: event.object_id,
+        channel: event.channel,
+        contact_phone_hash: event.contact_phone_hash.toLowerCase(),
+        occurred_at: occurredAt,
+      }
+    }
+
+    if (typeof event.wamid !== 'string' || !/^wamid\.[A-Za-z0-9_+\/=-]{1,506}$/.test(event.wamid)) return null
+    const createdAt = parseIsoUtcTimestamp(event.created_at, now)
+    if (!createdAt) return null
 
     if (event.event_type === 'status') {
       if (!['sent', 'delivered', 'read', 'failed'].includes(event.status)) return null
@@ -84,7 +145,7 @@ export function parseMirrorEvent(raw: Uint8Array, allowedPhoneIds: string | read
         phone_number_id: event.phone_number_id,
         wamid: event.wamid,
         status: event.status,
-        created_at: new Date(created).toISOString(),
+        created_at: createdAt,
       }
     }
 
@@ -102,7 +163,7 @@ export function parseMirrorEvent(raw: Uint8Array, allowedPhoneIds: string | read
       contact_phone: event.contact_phone,
       direction: event.direction,
       text: event.text,
-      created_at: new Date(created).toISOString(),
+      created_at: createdAt,
       ai_generated: event.ai_generated,
     }
   } catch {
