@@ -6,6 +6,7 @@ import {
 } from '@/lib/automations/engine';
 import { addContactTagIfAbsent } from './tag-write';
 import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { pauseContactConversationsOnHandoffTag } from '@/lib/kiesse/handoff';
 
 export { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
@@ -45,6 +46,7 @@ export async function addContactTagAndDispatch(
       accountId: input.accountId,
       contactId: input.contactId,
       tagId: input.tagId,
+      scopeDb: supabaseAdmin(),
     });
   } catch (err) {
     console.warn(
