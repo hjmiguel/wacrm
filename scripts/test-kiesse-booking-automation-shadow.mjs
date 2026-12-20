@@ -69,5 +69,25 @@ await test('rollback projection and receipt together',async()=>{await db.exec('b
 await test('grants keep receipts private and immutable',async()=>{let r=await db.query("select has_table_privilege('authenticated','kiesse_booking_automation_events','select') as user_read,has_table_privilege('service_role','kiesse_booking_automation_events','update') as svc_update,has_table_privilege('service_role','kiesse_booking_automation_events','select') as svc_read");assert.deepEqual(r.rows[0],{user_read:false,svc_update:false,svc_read:true})})
 await test('no draft activation or tag changes',async()=>{let r=await db.query("select count(*)::int as count from automations where is_active");assert.equal(r.rows[0].count,5)})
 await test('terminal event suppresses a new notification cycle',async()=>{await snap(3,'clientes',3,'pending');await snap(3,'clientes',4,'approved','paid',true);assert.deepEqual((await rows(3,'clientes')).map(r=>r.event_type),['booking.pending','booking.rejected'])})
+await test('approve both projections once with no duplicate cards or sends',async()=>{
+  for (const role of ['clientes','parceiros']) {
+    assert.equal(await snap(1001,role,1),'synced')
+    assert.equal(await snap(1001,role,2,'approved','unpaid',true),'synced')
+    assert.equal(await snap(1001,role,2,'approved','unpaid',true),'duplicate')
+  }
+  const result=await db.query("select p.role,s.name,d.value::int as value from kiesse_booking_projection p join deals d on d.id=p.deal_id join pipeline_stages s on s.id=d.stage_id where booking_id=1001 order by p.role")
+  assert.deepEqual(result.rows,[{role:'clientes',name:'Aprovada — aguarda pagamento',value:0},{role:'parceiros',name:'Disponibilidade aprovada',value:0}])
+  for (const role of ['clientes','parceiros']) assert.ok((await rows(1001,role)).every(r=>r.dispatch_status==='shadow'))
+})
+await test('reject both projections once without payment reference or duplicate cards',async()=>{
+  for (const role of ['clientes','parceiros']) {
+    assert.equal(await snap(1002,role,1),'synced')
+    assert.equal(await snap(1002,role,2,'rejected'),'synced')
+    assert.equal(await snap(1002,role,2,'rejected'),'duplicate')
+    assert.deepEqual((await rows(1002,role)).map(r=>r.event_type),['booking.pending','booking.rejected'])
+  }
+  const result=await db.query("select p.role,s.name,d.value::int as value from kiesse_booking_projection p join deals d on d.id=p.deal_id join pipeline_stages s on s.id=d.stage_id where booking_id=1002 order by p.role")
+  assert.deepEqual(result.rows,[{role:'clientes',name:'Recusada ou expirada',value:0},{role:'parceiros',name:'Disponibilidade recusada',value:0}])
+})
 await db.close()
 console.log(n+' tests passed')

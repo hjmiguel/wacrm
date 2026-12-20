@@ -331,6 +331,10 @@
   "Inbox": {
     "page": {
       "whatsappNotConnected": "O WhatsApp® não está conectado. Vá em Configurações para conectar sua conta.",
+      "whatsappMirror": "Espelhamento Kiesse configurado. O envio nativo é da Mbanji; a ligação externa não foi verificada. Não active um segundo emissor.",
+      "whatsappMirrorInactive": "Espelhamento Kiesse sem canais activos. Verifique a configuração sem activar outro emissor.",
+      "whatsappTransportConflict": "Conflito de configuração: espelhamento Kiesse e emissor local. Verifique antes de enviar.",
+      "whatsappTransportUnknown": "Estado do transporte não verificado. Não altere a ligação até confirmar a configuração.",
       "openConversationFailed": "Não foi possível abrir a conversa. Atualize a caixa de entrada e tente novamente."
     },
     "conversationList": {

@@ -331,6 +331,10 @@
   "Inbox": {
     "page": {
       "whatsappNotConnected": "WhatsApp® is not connected. Go to Settings to connect your account.",
+      "whatsappMirror": "Kiesse mirroring is configured. Mbanji owns native sending; external connectivity is not verified. Do not enable a second sender.",
+      "whatsappMirrorInactive": "Kiesse mirroring has no active channels. Check configuration without enabling another sender.",
+      "whatsappTransportConflict": "Configuration conflict: Kiesse mirroring and a local sender. Verify before sending.",
+      "whatsappTransportUnknown": "Transport status not verified. Do not change the connection until configuration is confirmed.",
       "openConversationFailed": "Couldn't open the conversation. Refresh the inbox and try again."
     },
     "conversationList": {
