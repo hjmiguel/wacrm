@@ -1,4 +1,69 @@
-[... earlier output omitted: 66 lines, 6114 characters dropped from the start ...]
+# Mbanji — Kiesse CRM: plano director consolidado, ponto de situação e plano de execução restante
+
+**Data de referência:** 19/12/2026 (hora de Luanda, WAT) — versão consolidada que incorpora as evidências verificadas da publicação em piloto da PR #13 (deploy às 13:35:40 WAT e verificações live das 13:36–13:39 WAT) e o plano de execução restante proposto  
+**Empresa:** Mbanji  
+**Sistemas:** crm.mbanji.ao, mbanji.ao, WhatsApp Business API (Meta), ProxyPay/Multicaixa  
+**Repositório CRM:** https://github.com/hjmiguel/wacrm  
+**Documento de referência:** Plano director de centralização da Kiesse no CRM ([PR #9](https://github.com/hjmiguel/wacrm/pull/9)).  
+**Estado global:** `quote_event` v1 publicado no CRM (PR #16) e bandeiras P1.V activas na mbanji.ao apenas para o piloto autorizado (20/12, 01:50 WAT — secção 5.12). integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM. Módulo P1.V — Visualizador interactivo Kiesse: P1.V.0 inventariado (secção 5.9) e P1.V.1 + P1.V.2 implementados e validados em isolamento na mbanji.ao em modo estritamente só de leitura (sem botão de reserva nem ícone/logo WhatsApp) com `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão (19/12, 20:30–20:36 WAT — secção 5.10).
+
+> Este documento distingue código integrado, publicação, activação e validação operacional. Consolida o plano director mantido na PR #9, com as evidências técnicas verificadas em 19/12/2026, e o plano de execução restante revisto na mesma data. Esta revisão é apenas documental: não constitui uma nova auditoria aos servidores nem uma nova execução dos testes reportados, e não autoriza uma mudança de emissor ou uma cobrança real.
+
+---
+
+## 1. Resumo executivo
+
+A Mbanji pretende utilizar o WhatsApp como primeiro meio de interacção com clientes e parceiros, o CRM como centro de atendimento, automação e gestão e a plataforma Mbanji como fonte de verdade para os dados e operações comerciais.
+
+Os dois agentes Kiesse têm perfis independentes no CRM. O catálogo real, as consultas a reservas e as decisões do parceiro já têm integração operacional em piloto. A publicação da Kiesse Clientes (PR #13, integrada em `main` e publicada em `crm.mbanji.ao` a 19/12 às 13:35 WAT) acrescentou o receptor de criação de reservas na Mbanji, o registo persistente de idempotência e o painel de operação e consulta do pagamento, activados exclusivamente para o número piloto autorizado.
+
+A aprovação e a recusa foram testadas directamente pela API de decisão com reservas internas de valor zero, sem efeitos financeiros, e a sincronização do pipeline Parceiros está validada com três reservas internas. A sincronização efectiva do pipeline Clientes após uma nova reserva permanece por validar, tal como os botões do painel do CRM. Falta ainda exercitar os botões do painel, criar uma reserva elegível com montante positivo em ambiente controlado, validar a referência Multicaixa em sandbox e concluir a transferência exclusiva da gestão dos dois canais para o CRM.
+
+Foi ainda implementado e validado em isolamento, a 19/12/2026 (20:30–20:36 WAT, secção 5.10), o visualizador estritamente só de leitura **P1.V.1 + P1.V.2** (`/kiesse/cotacao/{token}` na `mbanji.ao`, sem botão de reserva nem logo/botão clicável do WhatsApp, por decisão de produto), mantido com a bandeira `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão e sem alterar o carrossel nativo em produção.
+
+**Decisão operacional:** manter os canais nativos existentes durante o desenvolvimento, com o CRM em espelhamento e os comandos de negócio limitados ao piloto. Não activar um segundo emissor, nem executar pagamentos de produção para testar.
+
+## 2. Arquitectura actual e arquitectura de destino
+
+### 2.1 Estado actual de transição
+
+```mermaid
+flowchart TD
+  C["Kiesse Clientes · +244 976 098 501"] --> META["WhatsApp Business API · Meta"]
+  P["Kiesse Parceiros · +244 931 795 050"] --> META
+  META <--> M["mbanji.ao · receptor e emissor nativo"]
+  M <-->|"Espelhamento e eventos autenticados"| CRM["crm.mbanji.ao · agentes IA, histórico e pipelines"]
+  CRM -->|"APIs operacionais restritas ao piloto"| M
+  M --> B["Reservas · parceiros · preços · disponibilidade · pagamentos"]
+```
+
+### 2.2 Estado final pretendido
+
+```mermaid
+flowchart TD
+  C["Kiesse Clientes · +244 976 098 501"] <--> META["WhatsApp Business API · Meta"]
+  P["Kiesse Parceiros · +244 931 795 050"] <--> META
+  META <--> CRM["crm.mbanji.ao · emissor e receptor únicos"]
+  CRM <--> A["IA · Autenticação · Histórico · Operadores"]
+  CRM <--> F["Fluxos · Automações · Disparos · Pipelines"]
+  CRM <-->|"API operacional e eventos persistentes"| M["mbanji.ao · sistema de registo"]
+  M --> R["Reservas · Disponibilidade · Parceiros"]
+  M --> Q["Propriedades · Preços · Pagamentos"]
+  M <--> G["ProxyPay / Multicaixa"]
+```
+
+| Componente | Responsabilidade final |
+|---|---|
+| Meta | Transporte WhatsApp, templates, estados de entrega e webhooks. |
+| CRM | Caixa de entrada, identificação, encaminhamento por canal, agentes IA, resposta, fluxos, automações, disparos, pipelines, intervenção humana e auditoria. |
+| Mbanji | Autoridade de disponibilidade, preços, titularidade, reservas, aprovação do parceiro, pagamentos e regras comerciais. |
+| ProxyPay | Emissão de referência e confirmação financeira validada no backend. |
+
+**Princípios obrigatórios**
+
+- Configurar primeiro no painel CRM, no espaço de trabalho empresarial da Mbanji (conta de administração de referência da operação); desenvolver código apenas para as capacidades não suportadas nativamente. Respeitar as permissões dos membros do espaço de trabalho.
+- Um único emissor lógico por canal e por evento; a mudança de titularidade é sequencial e sem auto-resposta concorrente.
+- A informação e as permissões são isoladas por canal e utilizador. A IA não substitui as verificações do servidor.
 - Nenhuma consulta de parceiros sem autorização e escopo da conta.
 - Alojamentos, hotéis, tours e experiências requerem aprovação obrigatória do parceiro antes da emissão de referência ou início do pagamento.
 - Uma reserva pendente é um pedido de disponibilidade, não uma reserva garantida.
