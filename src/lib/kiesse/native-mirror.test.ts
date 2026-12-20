@@ -15,6 +15,18 @@ const payload = {
   created_at: new Date(now * 1000).toISOString(),
   ai_generated: false,
 }
+const quotePayload = {
+  event_type: 'quote_event',
+  schema_version: 1,
+  phone_number_id: phoneId,
+  action: 'quote_viewed',
+  quote_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+  category: 'car',
+  object_id: 52,
+  channel: 'whatsapp_viewer',
+  contact_phone_hash: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  occurred_at: new Date(now * 1000).toISOString(),
+}
 const bytes = (event: unknown = payload) => Buffer.from(JSON.stringify(event))
 const signed = (raw: Uint8Array, timestamp = String(now)) => createHmac('sha256', secret)
   .update('kiesse-native-mirror-v1.' + timestamp + '.').update(raw).digest('hex')
@@ -71,5 +83,45 @@ describe('native Kiesse mirror validation', () => {
     expect(parseMirrorEvent(bytes(statusEvt), [phoneId, partnerPhoneId], now * 1000)).toEqual(statusEvt)
     expect(parseMirrorEvent(bytes({ ...statusEvt, status: 'bogus' }), [phoneId, partnerPhoneId], now * 1000)).toBeNull()
     expect(parseMirrorEvent(bytes({ ...statusEvt, phone_number_id: '999999999' }), [phoneId, partnerPhoneId], now * 1000)).toBeNull()
+  })
+  it('accepts valid quote_event v1 payloads across all actions and categories', () => {
+    expect(parseMirrorEvent(bytes(quotePayload), [phoneId, partnerPhoneId], now * 1000)).toEqual({
+      ...quotePayload,
+      booking_id: null,
+    })
+    expect(parseMirrorEvent(bytes({
+      ...quotePayload,
+      action: 'quote_expired',
+      category: 'hotel',
+    }), [phoneId, partnerPhoneId], now * 1000)).toEqual({
+      ...quotePayload,
+      action: 'quote_expired',
+      category: 'hotel',
+      booking_id: null,
+    })
+    expect(parseMirrorEvent(bytes({
+      ...quotePayload,
+      action: 'booking_requested',
+      booking_id: 1000099,
+      category: 'space',
+      contact_phone_hash: quotePayload.contact_phone_hash.toUpperCase(),
+    }), [phoneId, partnerPhoneId], now * 1000)).toEqual({
+      ...quotePayload,
+      action: 'booking_requested',
+      booking_id: 1000099,
+      category: 'space',
+    })
+  })
+  it('rejects malformed quote_event payloads', () => {
+    expect(parseMirrorEvent(bytes({ ...quotePayload, schema_version: 2 }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, action: 'quote_deleted' }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, category: 'flight' }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, object_id: 0 }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, booking_id: -5 }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, quote_id: 'ab' }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, contact_phone_hash: '+244900000000' }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, channel: 'BAD CHANNEL' }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, occurred_at: '2026-12-20' }), phoneId, now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...quotePayload, phone_number_id: '999999999' }), phoneId, now * 1000)).toBeNull()
   })
 })
