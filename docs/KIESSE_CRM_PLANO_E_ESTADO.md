@@ -398,7 +398,6 @@ Cálculo oficial comum: `adapter->createBooking()` → `BookingCoreBridge` → `
 | Rent-a-Car (`car`) | `CarOfferAdapter` / `bc_cars` | `Car::search`; `isAvailableInRanges(início, fim, unidades)` | intervalo, quantidade; **suportado no WhatsApp, mas não no `CrmClientBookingService`** | 77 (67) |
 
 **Criação do pedido:** no WhatsApp, `AgentTools` → `withExpectedTotal(total cotado)` → `criarPreReserva` → adapter → `BookingCoreBridge`. No CRM, `CrmClientBookingService::prepare/execute`. Em ambos, serviços com aprovação ficam `draft` + pedido de aprovação ao parceiro, sem pagamento antes da aprovação; a auto-reserva é bloqueada dentro da transacção.
-
 **Outbox e receptor CRM**
 - `kiesse_crm_mirror_outbox`: `id`, `event_key` (SHA-256 único), `payload_encrypted`, `attempts`, `available_at`, `claim_token`, `claimed_until`, `delivered_at`, `failed_at`, `last_http_status`, timestamps. 447 registos, todos entregues, 0 falhados, 0 pendentes; o payload é apagado após entrega (fica só o recibo de deduplicação).
 - Contrato actual: apenas `event_type = message` (canal, wamid, telefone, direcção, texto, data, `ai_generated`) e `event_type = status`. Assinatura HMAC `kiesse-native-mirror-v1`.
@@ -1196,3 +1195,23 @@ Não avançar para emissão real por ausência de sandbox, não tratar os testes
 
 **Instrução de manutenção:** actualizar este plano após cada intervenção, versão, alteração, correcção, publicação ou validação, anexando evidência sanitizada, estado dos gates, PR/commit, publicação, alterações de configuração não secretas, resultados e tarefas restantes. Distinguir resultado de teste simulado, teste integrado e tráfego real. Submeter a actualização pela PR de documentação; não incluir dados ou credenciais privadas.
 
+### 5.19 Implementação da notificação única de encaminhamento comercial (canal comercial 504) — 20/12/2026 (WAT)
+
+- **Branch separada no CRM (`hjmiguel/wacrm`):** `kiesse/commercial-handoff-notify` (commit `d9a3caf9`, baseada em `main` `f9a6f234`) — **sem merge em `main` e sem deploy em produção** antes de revisão e aprovação explícita.
+- **Alterações no CRM (`wacrm`, 8 ficheiros):**
+  - `src/lib/kiesse/commercial-handoff.ts` + `commercial-handoff.test.ts`: resumo minimizado estrito com exactamente 5 campos (canal de origem `Clientes 501` / `Parceiros 050`, motivo, pedido/contexto com referência da reserva quando aplicável, última questão em aberto e ligação autenticada `https://crm.mbanji.ao/inbox?c=<uuid>`); redacção defensiva de OTPs/PINs, passwords/tokens/JWTs, IBANs, cartões, referências Multicaixa, NIF/BI e URLs arbitrários; mensagem ao cliente/parceiro com contacto comercial oficial sem obrigar a repetir o pedido.
+  - `supabase/migrations/082_kiesse_commercial_handoff_audit.sql` *(preparada na branch, ainda não aplicada em produção)*: tabela aditiva `public.kiesse_commercial_handoff_events` com chave única `operation_id` e RPC idempotente `record_kiesse_commercial_handoff` que pausa apenas o canal de origem em `kiesse_channel_handoffs` sem activar envio no CRM.
+  - `src/lib/kiesse/native-mirror.ts` & `src/app/api/kiesse/mirror/route.ts` (+ testes): suporte HMAC para `event_type: 'commercial_handoff'` com dedupe por `operation_id` e retorno de `inbox_url` autenticado, mantendo zero envios outbound no CRM.
+  - `src/app/(dashboard)/inbox/page.tsx`: suporte a deep-link `?c=<id>` e `?conversation=<id>` com hidratação automática quando a conversa não está na primeira página.
+- **Alterações na `mbanji.ao` (`bc-cms`, commit local `2f3e866`, atrás de flag desligada por omissão):**
+  - Backups criados com sufixo `.bak-20261220-handoff504` (`.env`, `AgentTools.php`, `AgentService.php`, `KiessePartnerTools.php`, `KiessePartnerAgentService.php`).
+  - `config/kiesse_commercial_handoff.php`: `KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED=false` (desactivado por omissão), allowlist restrita ao piloto, alvo comercial oficial e verificação obrigatória de janela Meta 24h ou template `UTILITY` aprovado.
+  - Tabela MySQL aditiva `kiesse_commercial_handoff_notifications` (`operation_id UNIQUE`) e serviço `KiesseCommercialHandoffService.php` ligados aos dois canais (`Clientes 501` e `Parceiros 050`).
+- **Resultados de testes:**
+  - **CRM (`wacrm`):** `npx tsc --noEmit` PASS (0 erros), `npm run lint` PASS (0 erros), `npm test` PASS (`194/194` ficheiros, `2.118/2.118` testes), `npm run build` PASS (Next.js 16.4.6).
+  - **`mbanji.ao` (isolados em transacção revertida + `Http::fake()`):** `php -l` PASS (`6/6` ficheiros); `18/18` asserções PASS (resumo de 5 campos, redacção de dados sensíveis, isolamento de pausa por canal, dedupe por `operation_id`, supressão durante pausa activa, retoma + novo ID, bloqueio por flag OFF, bloqueio por allowlist piloto, bloqueio por janela Meta fechada, e mensagem ao cliente sem repetição).
+  - **Envio controlado ao número comercial 504 (regras Meta):** verificado em tempo real que o número comercial 504 está **fora da janela de 24h** iniciada pelo utilizador no canal 501 e não existe ainda um template `UTILITY` específico aprovado para alertas de encaminhamento comercial; por conformidade estrita com as regras Meta, **não foi forçado envio de texto livre fora de janela** (`meta_window_closed`, 0 violações). Para desbloquear envio 24/7 em produção: submeter/aprovar template `UTILITY` dedicado (`kiesse_commercial_handoff_alert`, `pt_PT`) ou abrir janela 24h pelo 504 para o ensaio piloto único.
+- **Estratégia de rollback (<2 min):**
+  - **CRM:** não publicado em produção (`main` intacto em `f9a6f234`); basta não fazer merge ou apagar a branch `kiesse/commercial-handoff-notify`.
+  - **`mbanji.ao`:** desactivação imediata via `KIESSE_COMMERCIAL_HANDOFF_NOTIFY_ENABLED=false` (já desligado por omissão); rollback total de ficheiros via cópia dos backups `.bak-20261220-handoff504` ou `git revert 2f3e866`.
+- **Integridade preservada:** registos sintéticos de teste `#1000127` (`approval_id=41`) e `#1000128` (`approval_id=42`) intactos e `pending`; `P3` DESACTIVADO; `0/8` automações activas; `mbanji.ao` único emissor Meta; ProxyPay produção intacto; backup Supabase preservado; health checks `HTTP 200`.
