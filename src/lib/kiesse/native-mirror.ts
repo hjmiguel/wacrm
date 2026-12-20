@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { isKiesseChannel, type KiesseChannel } from './handoff'
-import { DEFAULT_COMMERCIAL_HANDOFF_PHONE, sanitizeBookingRef, sanitizeCommercialField } from './commercial-handoff'
+import { isValidE164Digits, sanitizeBookingRef, sanitizeCommercialField } from './commercial-handoff'
 
 export const MAX_BODY = 32768
 export const MIRROR_WINDOW_SECONDS = 300
@@ -58,6 +58,7 @@ export const COMMERCIAL_HANDOFF_STATUSES = [
   'suppressed_disabled',
   'suppressed_not_pilot',
   'meta_window_closed',
+  'target_not_configured',
   'failed',
 ] as const
 export type CommercialHandoffStatus = (typeof COMMERCIAL_HANDOFF_STATUSES)[number]
@@ -71,7 +72,7 @@ export type MirrorCommercialHandoffEvent = {
   channel: KiesseChannel
   reason: string
   booking_ref: string | null
-  target_phone: string
+  target_phone: string | null
   notification_status: CommercialHandoffStatus
   occurred_at: string
 }
@@ -152,10 +153,13 @@ export function parseMirrorEvent(raw: Uint8Array, allowedPhoneIds: string | read
       if (!status) return null
       const reason = sanitizeCommercialField(event.reason, 160)
       if (!reason) return null
-      const targetPhone = typeof event.target_phone === 'string'
-        ? event.target_phone.replace(/\D+/g, '')
-        : DEFAULT_COMMERCIAL_HANDOFF_PHONE
-      if (!/^\d{8,15}$/.test(targetPhone)) return null
+      let targetPhone: string | null = null
+      if (event.target_phone !== undefined && event.target_phone !== null && event.target_phone !== '') {
+        if (typeof event.target_phone !== 'string') return null
+        const digits = event.target_phone.replace(/\D+/g, '')
+        if (!isValidE164Digits(digits)) return null
+        targetPhone = digits
+      }
 
       return {
         event_type: 'commercial_handoff',

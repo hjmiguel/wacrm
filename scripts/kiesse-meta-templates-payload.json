@@ -115,6 +115,33 @@
           "text": "Mbanji · Kiesse Parceiros"
         }
       ]
+    },
+    {
+      "kiesse_channel": "clientes",
+      "name": "kiesse_commercial_handoff_alert",
+      "language": "pt_PT",
+      "category": "UTILITY",
+      "components": [
+        {
+          "type": "BODY",
+          "text": "Encaminhamento Kiesse — Atendimento Comercial\nCanal de origem: {{1}}\nMotivo: {{2}}\nPedido / Contexto: {{3}}\nÚltima questão em aberto: {{4}}\nAtendimento no CRM: {{5}}",
+          "example": {
+            "body_text": [
+              [
+                "Clientes 501",
+                "Pedido de apoio comercial",
+                "Reserva #100123 — Alojamento em Luanda",
+                "Cliente pede confirmação de condições especiais",
+                "https://crm.mbanji.ao/inbox?c=00000000-0000-4000-8000-000000000000"
+              ]
+            ]
+          }
+        },
+        {
+          "type": "FOOTER",
+          "text": "Mbanji · Atendimento Comercial"
+        }
+      ]
     }
   ]
 }

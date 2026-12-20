@@ -240,7 +240,7 @@ describe('POST /api/kiesse/mirror', () => {
       channel: 'clientes',
       reason: 'Cliente pediu apoio comercial sobre reserva (OTP: 123456)',
       booking_ref: '1000127',
-      target_phone: '244976098504',
+      target_phone: '244900000504',
       notification_status: 'sent',
       occurred_at: nowIso,
     }))
@@ -256,7 +256,7 @@ describe('POST /api/kiesse/mirror', () => {
       p_channel: 'clientes',
       p_reason: 'Cliente pediu apoio comercial sobre reserva ([credencial omitida]',
       p_booking_ref: 'Reserva #1000127',
-      p_target_phone: '244976098504',
+      p_target_phone: '244900000504',
       p_notification_status: 'sent',
       p_occurred_at: nowIso,
     })
@@ -282,7 +282,7 @@ describe('POST /api/kiesse/mirror', () => {
       channel: 'clientes',
       reason: 'Replay test',
       booking_ref: '1000127',
-      target_phone: '244976098504',
+      target_phone: '244900000504',
       notification_status: 'sent',
       occurred_at: nowIso,
     }))

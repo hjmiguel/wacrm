@@ -3,7 +3,7 @@ import {
   buildAuthenticatedInboxUrl,
   buildCommercialHandoffSummary,
   buildCustomerHandoffMessage,
-  DEFAULT_COMMERCIAL_HANDOFF_DISPLAY,
+  formatCommercialPhoneDisplay,
   sanitizeCommercialField,
 } from './commercial-handoff'
 
@@ -69,9 +69,17 @@ describe('commercial-handoff', () => {
       .toBe('https://crm.mbanji.ao/inbox?c=c3b08758-fe4c-400e-bf18-b96989795328')
   })
 
-  it('mentions the official commercial number without requiring the customer to repeat the request', () => {
-    const msg = buildCustomerHandoffMessage(true)
-    expect(msg).toContain(DEFAULT_COMMERCIAL_HANDOFF_DISPLAY)
-    expect(msg).toContain('não precisa de repetir')
+  it('formats configured commercial phone and omits contact when unconfigured (no hardcoded fallback)', () => {
+    expect(formatCommercialPhoneDisplay('244900000504')).toBe('+244 900 000 504')
+    expect(formatCommercialPhoneDisplay('')).toBe('')
+    expect(formatCommercialPhoneDisplay(null)).toBe('')
+
+    const withPhone = buildCustomerHandoffMessage(true, '244900000504')
+    expect(withPhone).toContain('+244 900 000 504')
+    expect(withPhone).toContain('não precisa de repetir')
+
+    const withoutPhone = buildCustomerHandoffMessage(true, null)
+    expect(withoutPhone).toContain('não precisa de repetir')
+    expect(withoutPhone).not.toContain('+244')
   })
 })

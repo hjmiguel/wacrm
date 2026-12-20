@@ -1,11 +1,9 @@
 import { isKiesseChannel, type KiesseChannel } from './handoff'
 
-/** Official Mbanji commercial / human support WhatsApp number. */
-export const DEFAULT_COMMERCIAL_HANDOFF_PHONE = '244976098504'
-export const DEFAULT_COMMERCIAL_HANDOFF_DISPLAY = '+244 976 098 504'
 export const DEFAULT_CRM_BASE_URL = 'https://crm.mbanji.ao'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const E164_DIGITS_RE = /^[1-9]\d{7,14}$/
 
 export const CHANNEL_LABELS: Record<KiesseChannel, string> = {
   clientes: 'Clientes 501',
@@ -38,13 +36,22 @@ export function normalizeDigits(value: string): string {
   return value.replace(/\D+/g, '')
 }
 
-export function formatCommercialPhoneDisplay(phone = DEFAULT_COMMERCIAL_HANDOFF_PHONE): string {
+export function isValidE164Digits(digits: string): boolean {
+  return E164_DIGITS_RE.test(digits)
+}
+
+/**
+ * Formats a configured commercial destination phone for display.
+ * Returns empty string if no valid E.164 destination is configured (no hardcoded fallback).
+ */
+export function formatCommercialPhoneDisplay(phone?: string | null): string {
+  if (!phone) return ''
   const digits = normalizeDigits(phone)
-  if (digits === '244976098504') return DEFAULT_COMMERCIAL_HANDOFF_DISPLAY
+  if (!isValidE164Digits(digits)) return ''
   if (digits.startsWith('244') && digits.length === 12) {
     return `+244 ${digits.slice(3, 6)} ${digits.slice(6, 9)} ${digits.slice(9, 12)}`
   }
-  return digits ? `+${digits}` : DEFAULT_COMMERCIAL_HANDOFF_DISPLAY
+  return `+${digits}`
 }
 
 /**
@@ -63,7 +70,7 @@ export function sanitizeCommercialField(raw: unknown, maxLen = 220): string {
   // Remove JWTs and API key / secret tokens.
   text = text.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[credencial omitida]')
   text = text.replace(/\b(?:sk|pk|whsec|ghp|gho|xox[baprs])_[A-Za-z0-9_-]{8,}\b/gi, '[credencial omitida]')
-  text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi, '[credencial omitida]')
+  text = text.replace(/\bBearer\s+[A-Za-z0-9._~+\/-]{8,}=*/gi, '[credencial omitida]')
 
   // Remove labeled credentials, OTPs, PINs, passwords.
   text = text.replace(
@@ -127,8 +134,8 @@ export function buildAuthenticatedInboxUrl(
 }
 
 /**
- * Builds the single minimized 5-field summary sent to the official commercial
- * WhatsApp number (+244 976 098 504). Never includes full conversation history.
+ * Builds the single minimized 5-field summary sent to the configured commercial
+ * WhatsApp destination. Never includes full conversation history.
  */
 export function buildCommercialHandoffSummary(
   input: CommercialHandoffSummaryInput,
@@ -168,14 +175,19 @@ export function buildCommercialHandoffSummary(
 }
 
 /**
- * Builds the polite customer/partner notice mentioning the commercial number
- * (+244 976 098 504) without requiring them to repeat their request.
+ * Builds the polite customer/partner notice mentioning the configured commercial
+ * destination (when configured) without requiring them to repeat their request.
  */
 export function buildCustomerHandoffMessage(
   notified: boolean,
-  commercialPhone = DEFAULT_COMMERCIAL_HANDOFF_PHONE,
+  commercialPhone?: string | null,
 ): string {
   const display = formatCommercialPhoneDisplay(commercialPhone)
+  if (!display) {
+    return notified
+      ? 'Vou encaminhar a sua conversa para a nossa equipa comercial. Já enviámos o resumo do seu pedido, pelo que não precisa de repetir nada.'
+      : 'A sua conversa foi encaminhada para a nossa equipa comercial para acompanhamento prioritário — não precisa de repetir o seu pedido.'
+  }
   if (notified) {
     return `Vou encaminhar a sua conversa para a nossa equipa comercial. Já enviámos o resumo do seu pedido, pelo que não precisa de repetir nada. Se preferir, pode também contactar directamente o WhatsApp comercial ${display}.`
   }

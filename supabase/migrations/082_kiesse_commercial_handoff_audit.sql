@@ -9,7 +9,7 @@ create table if not exists public.kiesse_commercial_handoff_events (
   channel text not null check (channel in ('clientes', 'parceiros')),
   reason text not null,
   booking_ref text,
-  target_phone text not null,
+  target_phone text,
   notification_status text not null check (
     notification_status in (
       'recorded',
@@ -18,6 +18,7 @@ create table if not exists public.kiesse_commercial_handoff_events (
       'suppressed_disabled',
       'suppressed_not_pilot',
       'meta_window_closed',
+      'target_not_configured',
       'failed'
     )
   ),
@@ -87,7 +88,7 @@ begin
     p_channel,
     left(trim(coalesce(p_reason, 'Pedido de apoio comercial')), 160),
     nullif(left(trim(coalesce(p_booking_ref, '')), 64), ''),
-    regexp_replace(coalesce(p_target_phone, '244976098504'), '\D+', '', 'g'),
+    nullif(regexp_replace(coalesce(p_target_phone, ''), '\D+', '', 'g'), ''),
     p_notification_status,
     coalesce(p_occurred_at, now())
   )
