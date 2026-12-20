@@ -331,6 +331,10 @@
   "Inbox": {
     "page": {
       "whatsappNotConnected": "WhatsApp®이 연결되어 있지 않습니다. 설정으로 이동해 계정을 연결하세요.",
+      "whatsappMirror": "Kiesse 미러링이 구성되었습니다. Mbanji가 메시지를 전송하며 외부 연결은 확인되지 않았습니다. 두 번째 발신기를 활성화하지 마세요.",
+      "whatsappMirrorInactive": "Kiesse 미러링에 활성 채널이 없습니다. 다른 발신기를 활성화하지 말고 설정을 확인하세요.",
+      "whatsappTransportConflict": "구성 충돌: Kiesse 미러링과 로컬 발신기가 함께 설정되어 있습니다. 전송 전 확인하세요.",
+      "whatsappTransportUnknown": "전송 상태가 확인되지 않았습니다. 설정을 확인할 때까지 연결을 변경하지 마세요.",
       "openConversationFailed": "대화를 열 수 없습니다. 받은편지함을 새로고침한 후 다시 시도하세요."
     },
     "conversationList": {

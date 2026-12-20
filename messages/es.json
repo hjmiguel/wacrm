@@ -331,6 +331,10 @@
   "Inbox": {
     "page": {
       "whatsappNotConnected": "WhatsApp® no está conectado. Ve a Configuración para conectar tu cuenta.",
+      "whatsappMirror": "La sincronización Kiesse está configurada. Mbanji realiza el envío nativo; no se ha verificado la conexión externa. No actives un segundo emisor.",
+      "whatsappMirrorInactive": "La sincronización Kiesse no tiene canales activos. Revisa la configuración sin activar otro emisor.",
+      "whatsappTransportConflict": "Conflicto de configuración: sincronización Kiesse y emisor local. Verifica antes de enviar.",
+      "whatsappTransportUnknown": "Estado del transporte sin verificar. No cambies la conexión hasta confirmar la configuración.",
       "openConversationFailed": "No se pudo abrir la conversación. Actualiza la bandeja de entrada e inténtalo de nuevo."
     },
     "conversationList": {

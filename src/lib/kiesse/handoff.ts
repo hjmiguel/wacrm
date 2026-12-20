@@ -38,12 +38,36 @@ export function buildHandoffSignature(
     .digest('hex');
 }
 
+export type KiesseChannel = 'clientes' | 'parceiros';
+
+export function isKiesseChannel(channel: unknown): channel is KiesseChannel {
+  return channel === 'clientes' || channel === 'parceiros';
+}
+
+export function channelFromMirrorLabel(label: string): KiesseChannel | null {
+  const normalized = label.trim().toLowerCase();
+  if (normalized === 'clientes 501') return 'clientes';
+  if (normalized === 'parceiros 050') return 'parceiros';
+  return null;
+}
+
+export async function getMirrorHandoffChannels(db: SupabaseClient, accountId: string) {
+  const { data, error } = await db.from('kiesse_mirror_accounts')
+    .select('channel_label, enabled').eq('account_id', accountId);
+  if (error) throw new Error('mirror_scope_unavailable');
+  const rows = data ?? [];
+  const channels = [...new Set(rows.filter(row => row.enabled)
+    .map(row => channelFromMirrorLabel(row.channel_label))
+    .filter(isKiesseChannel))];
+  return { mirrored: rows.length > 0, channels };
+}
+
 export interface MbanjiHandoffSyncInput {
   phone: string;
   paused: boolean;
   reason?: string | null;
   conversationId: string;
-  channel?: 'clientes' | 'parceiros' | 'all';
+  channel: KiesseChannel;
 }
 
 export interface MbanjiHandoffSyncResult {
@@ -62,6 +86,7 @@ export async function syncHandoffToMbanji(
   input: MbanjiHandoffSyncInput,
   fetchImpl: typeof fetch = fetch
 ): Promise<MbanjiHandoffSyncResult> {
+  if (!isKiesseChannel(input.channel)) return { synced: false, error: 'invalid_channel' };
   const url = process.env.KIESSE_HANDOFF_SYNC_URL?.trim();
   const secret = process.env.KIESSE_HANDOFF_SYNC_SECRET?.trim();
   if (!url || !secret) {
@@ -80,7 +105,7 @@ export async function syncHandoffToMbanji(
     paused: input.paused,
     reason: input.reason ?? (input.paused ? 'crm_handoff' : 'crm_resumed'),
     conversation_id: input.conversationId,
-    channel: input.channel ?? 'all',
+    channel: input.channel,
   };
   const rawBody = JSON.stringify(payload);
   const signature = buildHandoffSignature(secret, timestamp, rawBody);
@@ -119,6 +144,7 @@ export async function pauseContactConversationsOnHandoffTag(
     tagId: string;
     userId?: string | null;
     reason?: string;
+    scopeDb: SupabaseClient;
   }
 ): Promise<{ pausedCount: number; matchedTag: boolean }> {
   const { data: tag } = await db
@@ -130,6 +156,12 @@ export async function pauseContactConversationsOnHandoffTag(
 
   if (!tag || !isHandoffTagName(tag.name)) {
     return { pausedCount: 0, matchedTag: false };
+  }
+
+  // A contact-wide tag cannot identify a native channel. Require the
+  // operator to use the explicit channel buttons on mirrored workspaces.
+  if ((await getMirrorHandoffChannels(input.scopeDb, input.accountId)).mirrored) {
+    return { pausedCount: 0, matchedTag: true };
   }
 
   const nowIso = new Date().toISOString();
@@ -154,23 +186,5 @@ export async function pauseContactConversationsOnHandoffTag(
   }
 
   const rows = convs ?? [];
-  if (rows.length > 0) {
-    const { data: contact } = await db
-      .from('contacts')
-      .select('phone')
-      .eq('id', input.contactId)
-      .eq('account_id', input.accountId)
-      .maybeSingle();
-
-    if (contact?.phone) {
-      await syncHandoffToMbanji({
-        phone: contact.phone,
-        paused: true,
-        reason,
-        conversationId: rows[0].id,
-      });
-    }
-  }
-
   return { pausedCount: rows.length, matchedTag: true };
 }

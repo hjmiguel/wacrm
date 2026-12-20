@@ -20,7 +20,6 @@
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { syncHandoffToMbanji } from '@/lib/kiesse/handoff';
 
 import {
   sendTextMessage,
@@ -566,13 +565,6 @@ export async function sendMessageToConversation(
       .eq('account_id', accountId);
     if (aiPauseErr) {
       console.warn('[kiesse/handoff] pause-on-agent-send failed:', aiPauseErr.message);
-    } else if (contact.phone) {
-      await syncHandoffToMbanji({
-        phone: contact.phone,
-        paused: true,
-        reason: 'agent_replied',
-        conversationId,
-      });
     }
   } catch (err) {
     console.warn(
