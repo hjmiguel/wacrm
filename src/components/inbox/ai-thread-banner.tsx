@@ -48,6 +48,44 @@ export function AiThreadBanner({
   const { accountId } = useAuth();
   const [autoReplyOn, setAutoReplyOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
+  type ChannelState = { channel: 'clientes' | 'parceiros'; paused: boolean | null; sync_status: string };
+  const [mirror, setMirror] = useState<ChannelState[] | null>(null);
+  const [scopeLoaded, setScopeLoaded] = useState(false);
+  const refreshScope = useCallback(async (signal?: AbortSignal) => {
+    const response = await fetch(`/api/ai/autoreply/${conversationId}`, { signal, cache: 'no-store' });
+    if (!response.ok) throw new Error('handoff_scope_unavailable');
+    const data = await response.json();
+    if (signal?.aborted) return;
+    setMirror(data.mirrored ? data.channels : null);
+    setScopeLoaded(true);
+  }, [conversationId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setScopeLoaded(false);
+    setMirror(null);
+    refreshScope(controller.signal).catch(() => {});
+    return () => controller.abort();
+  }, [refreshScope]);
+  const toggleChannel = async (channel: ChannelState['channel'], paused: boolean) => {
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/ai/autoreply/${conversationId}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel, paused }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.mbanji_sync?.synced) {
+        toast.error(data.error ?? 'Sincronização não confirmada.');
+      } else {
+        toast.success(paused ? t('tookOver') : t('resumed'));
+      }
+    } catch {
+      toast.error(t('networkError'));
+    } finally {
+      await refreshScope().catch(() => setScopeLoaded(false));
+      setBusy(false);
+    }
+  };
   // Optimistic local mirror of the pause flag so the banner flips
   // instantly on click; re-seeds whenever the thread (or its server
   // state via realtime) changes.
@@ -98,6 +136,22 @@ export function AiThreadBanner({
       }
     },
     [conversationId, currentUserId, onChange, t],
+  );
+
+  if (!scopeLoaded) return <Banner tone="muted"><span>Estado da IA não verificado.</span></Banner>;
+  if (mirror) return (
+    <div className="flex flex-col">
+      {mirror.map(state => (
+        <Banner key={state.channel} tone="muted">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">{state.channel === 'clientes' ? 'Kiesse Clientes 501' : 'Kiesse Parceiros 050'}</p>
+            <p>{state.paused === null ? 'Estado Mbanji não confirmado' : state.paused ? 'Atendimento humano' : 'IA activa'}</p>
+          </div>
+          {state.paused !== true && <BannerButton onClick={() => toggleChannel(state.channel, true)} busy={busy} icon={Hand}>{t('takeOver')}</BannerButton>}
+          {state.paused !== false && <BannerButton onClick={() => toggleChannel(state.channel, false)} busy={busy} icon={Undo2}>{t('resume')}</BannerButton>}
+        </Banner>
+      ))}
+    </div>
   );
 
   // Paused here (a human took over, or the model handed off) — always show
