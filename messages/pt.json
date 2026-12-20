@@ -1253,6 +1253,10 @@
         "time_based": {
           "label": "Por horário",
           "hint": "Em um agendamento recorrente"
+        },
+        "deal_stage_changed": {
+          "label": "Estágio do negócio alterado",
+          "hint": "Quando um negócio é criado ou movido para outro estágio do pipeline"
         }
       },
       "trigger": "Gatilho",
@@ -1384,6 +1388,14 @@
         },
         "when": "quando {subject}",
         "noUrl": "sem URL"
+      },
+      "dealStage": {
+        "anyPipeline": "Qualquer pipeline",
+        "anyStage": "Qualquer estágio",
+        "toStageLabel": "Estágio de destino (opcional)",
+        "fromStageLabel": "Estágio anterior (opcional)",
+        "stageNameLabel": "Nome do estágio de destino (opcional)",
+        "stageNamePlaceholder": "ex.: Aprovada — aguarda pagamento"
       }
     }
   },

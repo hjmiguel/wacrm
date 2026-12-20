@@ -1253,6 +1253,10 @@
         "time_based": {
           "label": "Time-Based",
           "hint": "On a recurring schedule"
+        },
+        "deal_stage_changed": {
+          "label": "Deal Stage Changed",
+          "hint": "When a deal is created or moved into a different pipeline stage"
         }
       },
       "trigger": "Trigger",
@@ -1384,6 +1388,14 @@
         },
         "when": "when {subject}",
         "noUrl": "no url"
+      },
+      "dealStage": {
+        "anyPipeline": "Any pipeline",
+        "anyStage": "Any stage",
+        "toStageLabel": "Target stage (optional)",
+        "fromStageLabel": "Previous stage (optional)",
+        "stageNameLabel": "Target stage name (optional)",
+        "stageNamePlaceholder": "e.g. Approved — awaiting payment"
       }
     }
   },

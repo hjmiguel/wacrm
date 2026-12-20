@@ -1253,6 +1253,10 @@
         "time_based": {
           "label": "시간 기반",
           "hint": "반복 일정에 따라"
+        },
+        "deal_stage_changed": {
+          "label": "거래 단계 변경됨",
+          "hint": "거래가 생성되거나 다른 파이프라인 단계로 이동할 때"
         }
       },
       "trigger": "트리거",
@@ -1384,6 +1388,14 @@
         },
         "when": "{subject} 조건",
         "noUrl": "URL 없음"
+      },
+      "dealStage": {
+        "anyPipeline": "모든 파이프라인",
+        "anyStage": "모든 단계",
+        "toStageLabel": "대상 단계 (선택 사항)",
+        "fromStageLabel": "이전 단계 (선택 사항)",
+        "stageNameLabel": "대상 단계 이름 (선택 사항)",
+        "stageNamePlaceholder": "예: 승인됨 — 결제 대기"
       }
     }
   },

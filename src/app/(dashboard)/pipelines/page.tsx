@@ -219,9 +219,16 @@ export default function PipelinesPage() {
 
   const handleDealMoved = useCallback(
     async (dealId: string, newStageId: string) => {
+      let previousStageId: string | null = null;
       // Optimistic update — board already animated; just persist.
       setDeals((prev) =>
-        prev.map((d) => (d.id === dealId ? { ...d, stage_id: newStageId } : d)),
+        prev.map((d) => {
+          if (d.id === dealId) {
+            previousStageId = d.stage_id;
+            return { ...d, stage_id: newStageId };
+          }
+          return d;
+        }),
       );
       const { error } = await supabase
         .from("deals")
@@ -230,6 +237,18 @@ export default function PipelinesPage() {
       if (error) {
         toast.error(t("toastFailedMoveDeal"));
         refreshDeals();
+        return;
+      }
+      if (previousStageId !== newStageId) {
+        void fetch("/api/deals/stage-event", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            deal_id: dealId,
+            from_stage_id: previousStageId,
+            to_stage_id: newStageId,
+          }),
+        }).catch(() => {});
       }
     },
     [supabase, refreshDeals, t],

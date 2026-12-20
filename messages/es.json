@@ -1253,6 +1253,10 @@
         "time_based": {
           "label": "Por horario",
           "hint": "Según una programación recurrente"
+        },
+        "deal_stage_changed": {
+          "label": "Etapa del negocio cambiada",
+          "hint": "Cuando un negocio se crea o se mueve a otra etapa del pipeline"
         }
       },
       "trigger": "Disparador",
@@ -1384,6 +1388,14 @@
         },
         "when": "cuando {subject}",
         "noUrl": "sin URL"
+      },
+      "dealStage": {
+        "anyPipeline": "Cualquier pipeline",
+        "anyStage": "Cualquier etapa",
+        "toStageLabel": "Etapa de destino (opcional)",
+        "fromStageLabel": "Etapa anterior (opcional)",
+        "stageNameLabel": "Nombre de la etapa de destino (opcional)",
+        "stageNamePlaceholder": "p. ej. Aprobada — pendiente de pago"
       }
     }
   },

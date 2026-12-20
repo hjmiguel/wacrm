@@ -6,6 +6,7 @@ import type {
   ConditionStepConfig,
   KeywordMatchTriggerConfig,
   InteractiveReplyTriggerConfig,
+  DealStageChangedTriggerConfig,
   TagTriggerConfig,
   SendMessageStepConfig,
   SendButtonsStepConfig,
@@ -48,6 +49,16 @@ export interface AutomationContext {
   agent_id?: string
   /** Button / list-row id the customer tapped, for interactive_reply. */
   interactive_reply_id?: string
+  /** Deal stage transition metadata, for deal_stage_changed trigger. */
+  deal_id?: string
+  pipeline_id?: string
+  from_stage_id?: string | null
+  to_stage_id?: string
+  stage_name?: string
+  booking_id?: number
+  booking_revision?: number
+  /** Deterministic idempotency key so replays never execute the same automation twice. */
+  dedupe_key?: string
 }
 
 export interface DispatchInput {
@@ -139,6 +150,20 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
 
     for (const automation of automations as Automation[]) {
       if (!triggerMatches(automation, input.context)) continue
+      if (input.context?.dedupe_key) {
+        const { data: existingLog, error: dedupeErr } = await db
+          .from('automation_logs')
+          .select('id')
+          .eq('automation_id', automation.id)
+          .eq('trigger_event', input.context.dedupe_key)
+          .limit(1)
+          .maybeSingle()
+        if (dedupeErr) {
+          console.error('[automations] dedupe check failed:', automation.id, dedupeErr)
+        } else if (existingLog) {
+          continue
+        }
+      }
       try {
         await executeAutomation(automation, input)
       } catch (err) {
@@ -432,7 +457,7 @@ async function executeAutomation(automation: Automation, input: DispatchInput) {
       // after teammates join the account.
       user_id: automation.user_id,
       contact_id: input.contactId ?? null,
-      trigger_event: input.triggerType,
+      trigger_event: input.context?.dedupe_key ?? input.triggerType,
       steps_executed: [],
       // Seeded pessimistically. The row is written BEFORE any step runs,
       // and every terminal path below overwrites it (`appendResults` at
@@ -1147,6 +1172,29 @@ export function triggerMatches(automation: Automation, ctx: AutomationContext | 
       return false
     }
     return cfg.reply_ids.includes(replyId)
+  }
+
+  if (automation.trigger_type === 'deal_stage_changed') {
+    const cfg = (automation.trigger_config ?? {}) as DealStageChangedTriggerConfig
+    const toStageId = ctx?.to_stage_id?.trim() ?? ''
+    if (!toStageId) return false
+    const fromStageId = ctx?.from_stage_id?.trim() ?? ''
+    if (fromStageId && fromStageId === toStageId) return false
+    if (cfg.pipeline_id?.trim() && cfg.pipeline_id.trim() !== (ctx?.pipeline_id ?? '')) {
+      return false
+    }
+    if (cfg.to_stage_id?.trim() && cfg.to_stage_id.trim() !== toStageId) {
+      return false
+    }
+    if (cfg.from_stage_id?.trim() && cfg.from_stage_id.trim() !== fromStageId) {
+      return false
+    }
+    if (cfg.stage_name?.trim()) {
+      const expectedName = cfg.stage_name.trim().toLowerCase()
+      const actualName = (ctx?.stage_name ?? '').trim().toLowerCase()
+      if (!actualName || actualName !== expectedName) return false
+    }
+    return true
   }
 
   if (automation.trigger_type === 'tag_added') {
