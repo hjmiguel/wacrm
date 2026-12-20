@@ -24,9 +24,10 @@ describe('kiesse handoff helpers', () => {
 
   it('skips mbanji sync when env vars are not configured', async () => {
     const result = await syncHandoffToMbanji({
-      phone: '+244946229416',
+      phone: '+12025550123',
       paused: true,
       conversationId: 'conv-1',
+      channel: 'parceiros',
     });
     expect(result).toEqual({ synced: false, skipped: true });
   });
@@ -41,7 +42,7 @@ describe('kiesse handoff helpers', () => {
 
     const result = await syncHandoffToMbanji(
       {
-        phone: '+244 946 229 416',
+        phone: '+1 202 555 0123',
         paused: true,
         reason: 'agent_replied',
         conversationId: 'conv-42',
@@ -63,7 +64,7 @@ describe('kiesse handoff helpers', () => {
     expect(headers['X-Kiesse-Signature']).toBe(expectedSig);
     expect(JSON.parse(init.body as string)).toMatchObject({
       version: 1,
-      phone: '244946229416',
+      phone: '12025550123',
       paused: true,
       reason: 'agent_replied',
       conversation_id: 'conv-42',
