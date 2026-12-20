@@ -213,4 +213,82 @@ describe('POST /api/kiesse/mirror', () => {
       p_status: 'delivered',
     })
   })
+
+  it('records commercial_handoff idempotently by operation_id and returns authenticated inbox_url without outbound sends', async () => {
+    const nowIso = new Date().toISOString()
+    const opId = '33333333-3333-4333-8333-333333333333'
+    const convId = 'c3b08758-fe4c-400e-bf18-b96989795328'
+
+    rpcMock.mockResolvedValueOnce({
+      data: {
+        ok: true,
+        state: 'recorded',
+        operation_id: opId,
+        conversation_id: convId,
+        channel: 'clientes',
+        paused: true,
+      },
+      error: null,
+    })
+
+    const res = await POST(makeSignedRequest({
+      event_type: 'commercial_handoff',
+      schema_version: 1,
+      phone_number_id: PHONE_ID,
+      operation_id: opId,
+      contact_phone: '+244946229416',
+      channel: 'clientes',
+      reason: 'Cliente pediu apoio comercial sobre reserva (OTP: 123456)',
+      booking_ref: '1000127',
+      target_phone: '244976098504',
+      notification_status: 'sent',
+      occurred_at: nowIso,
+    }))
+
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.state).toBe('recorded')
+    expect(json.inbox_url).toBe(`https://crm.mbanji.ao/inbox?c=${convId}`)
+    expect(rpcMock).toHaveBeenLastCalledWith('record_kiesse_commercial_handoff', {
+      p_account_id: ACCOUNT_ID,
+      p_operation_id: opId,
+      p_contact_phone: '+244946229416',
+      p_channel: 'clientes',
+      p_reason: 'Cliente pediu apoio comercial sobre reserva ([credencial omitida]',
+      p_booking_ref: 'Reserva #1000127',
+      p_target_phone: '244976098504',
+      p_notification_status: 'sent',
+      p_occurred_at: nowIso,
+    })
+    expect(fromMock).not.toHaveBeenCalled()
+
+    // Duplicate replay with same operation_id
+    rpcMock.mockResolvedValueOnce({
+      data: {
+        ok: true,
+        state: 'duplicate',
+        operation_id: opId,
+        conversation_id: convId,
+        channel: 'clientes',
+      },
+      error: null,
+    })
+    const dupRes = await POST(makeSignedRequest({
+      event_type: 'commercial_handoff',
+      schema_version: 1,
+      phone_number_id: PHONE_ID,
+      operation_id: opId,
+      contact_phone: '+244946229416',
+      channel: 'clientes',
+      reason: 'Replay test',
+      booking_ref: '1000127',
+      target_phone: '244976098504',
+      notification_status: 'sent',
+      occurred_at: nowIso,
+    }))
+    expect(dupRes.status).toBe(200)
+    const dupJson = await dupRes.json()
+    expect(dupJson.state).toBe('duplicate')
+    expect(dupJson.inbox_url).toBe(`https://crm.mbanji.ao/inbox?c=${convId}`)
+  })
 })

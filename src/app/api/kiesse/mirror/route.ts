@@ -1,6 +1,7 @@
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { MAX_BODY, mirrorConfig, parseMirrorEvent, verifyMirrorSignature } from '@/lib/kiesse/native-mirror'
+import { buildAuthenticatedInboxUrl } from '@/lib/kiesse/commercial-handoff'
 
 export const runtime = 'nodejs'
 
@@ -42,6 +43,27 @@ export async function POST(request: Request) {
   // The only side effect is the transaction below. Never call an AI,
   // outbound API, automation engine, or Meta webhook from this route.
   try {
+    if (event.event_type === 'commercial_handoff') {
+      const { data, error } = await supabaseAdmin().rpc('record_kiesse_commercial_handoff', {
+        p_account_id: config.accountId,
+        p_operation_id: event.operation_id,
+        p_contact_phone: event.contact_phone,
+        p_channel: event.channel,
+        p_reason: event.reason,
+        p_booking_ref: event.booking_ref,
+        p_target_phone: event.target_phone,
+        p_notification_status: event.notification_status,
+        p_occurred_at: event.occurred_at,
+      })
+      if (error || !data) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+      const payload = typeof data === 'object' && data !== null ? data as Record<string, unknown> : {}
+      const convId = typeof payload.conversation_id === 'string' ? payload.conversation_id : null
+      return Response.json({
+        ...payload,
+        inbox_url: buildAuthenticatedInboxUrl(convId),
+      })
+    }
+
     if (event.event_type === 'quote_event') {
       const { data, error } = await supabaseAdmin().rpc('mirror_kiesse_quote_event', {
         p_account_id: config.accountId,

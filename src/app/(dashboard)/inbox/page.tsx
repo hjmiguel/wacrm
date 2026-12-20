@@ -55,7 +55,7 @@ function InboxPageInner() {
    * dashboard's recent-conversations list so the right thread opens
    * automatically instead of showing the empty center panel.
    */
-  const deepLinkConvId = searchParams.get("c");
+  const deepLinkConvId = searchParams.get("c") ?? searchParams.get("conversation");
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversation, setActiveConversation] =
@@ -428,7 +428,9 @@ function InboxPageInner() {
         // full page reload rehydrated state from scratch.
         if (activeConversation?.id === deepLinkConvId) return;
         const match = loaded.find((c) => c.id === deepLinkConvId);
-        if (match) {
+        if (!match) {
+          void hydrateConversation(deepLinkConvId);
+        } else {
           setActiveConversation(match);
           setActiveContact(match.contact ?? null);
           setMessages([]);

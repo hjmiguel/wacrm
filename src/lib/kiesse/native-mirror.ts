@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { isKiesseChannel, type KiesseChannel } from './handoff'
+import { DEFAULT_COMMERCIAL_HANDOFF_PHONE, sanitizeBookingRef, sanitizeCommercialField } from './commercial-handoff'
 
 export const MAX_BODY = 32768
 export const MIRROR_WINDOW_SECONDS = 300
@@ -49,7 +51,36 @@ export type MirrorQuoteEvent = {
   occurred_at: string
 }
 
-export type MirrorEvent = MirrorMessageEvent | MirrorStatusEvent | MirrorQuoteEvent
+export const COMMERCIAL_HANDOFF_STATUSES = [
+  'recorded',
+  'sent',
+  'suppressed_paused',
+  'suppressed_disabled',
+  'suppressed_not_pilot',
+  'meta_window_closed',
+  'failed',
+] as const
+export type CommercialHandoffStatus = (typeof COMMERCIAL_HANDOFF_STATUSES)[number]
+
+export type MirrorCommercialHandoffEvent = {
+  event_type: 'commercial_handoff'
+  schema_version: 1
+  phone_number_id: string
+  operation_id: string
+  contact_phone: string
+  channel: KiesseChannel
+  reason: string
+  booking_ref: string | null
+  target_phone: string
+  notification_status: CommercialHandoffStatus
+  occurred_at: string
+}
+
+export type MirrorEvent =
+  | MirrorMessageEvent
+  | MirrorStatusEvent
+  | MirrorQuoteEvent
+  | MirrorCommercialHandoffEvent
 
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 const MIN_EVENT_MS = Date.UTC(2020, 0, 1)
@@ -106,6 +137,40 @@ export function parseMirrorEvent(raw: Uint8Array, allowedPhoneIds: string | read
     const event = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
     if (!event || typeof event !== 'object' || Array.isArray(event) ||
         typeof event.phone_number_id !== 'string' || !allowed.includes(event.phone_number_id)) return null
+
+    if (event.event_type === 'commercial_handoff') {
+      const occurredAt = parseIsoUtcTimestamp(event.occurred_at, now)
+      if (!occurredAt) return null
+      if (event.schema_version !== 1) return null
+      if (typeof event.operation_id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(event.operation_id)) return null
+      if (typeof event.contact_phone !== 'string' || !/^\+[1-9]\d{7,14}$/.test(event.contact_phone)) return null
+      if (!isKiesseChannel(event.channel)) return null
+      const status = typeof event.notification_status === 'string' &&
+        (COMMERCIAL_HANDOFF_STATUSES as readonly string[]).includes(event.notification_status)
+        ? (event.notification_status as CommercialHandoffStatus)
+        : null
+      if (!status) return null
+      const reason = sanitizeCommercialField(event.reason, 160)
+      if (!reason) return null
+      const targetPhone = typeof event.target_phone === 'string'
+        ? event.target_phone.replace(/\D+/g, '')
+        : DEFAULT_COMMERCIAL_HANDOFF_PHONE
+      if (!/^\d{8,15}$/.test(targetPhone)) return null
+
+      return {
+        event_type: 'commercial_handoff',
+        schema_version: 1,
+        phone_number_id: event.phone_number_id,
+        operation_id: event.operation_id.toLowerCase(),
+        contact_phone: event.contact_phone,
+        channel: event.channel,
+        reason,
+        booking_ref: sanitizeBookingRef(event.booking_ref),
+        target_phone: targetPhone,
+        notification_status: status,
+        occurred_at: occurredAt,
+      }
+    }
 
     if (event.event_type === 'quote_event') {
       const occurredAt = parseIsoUtcTimestamp(event.occurred_at, now)
