@@ -75,8 +75,12 @@ export async function POST(request: Request) {
   const event=parseBookingSnapshot(raw)
   if(!event || event.phone!==pilot || event.test_mode!==(testMode==='true')) return reply('invalid_event',422)
   try {
-    // Capture previous stage before atomic sync so we only dispatch when the stage truly changes.
-    const previousDeal = await readProjectionDeal(mirror.accountId, event.booking_id, event.role, event.test_mode).catch(() => null)
+    // Shadow/pilot imports must never execute CRM external side effects.
+    // A future P3-controlled production release explicitly enables this separate flag.
+    const dispatchEnabled = !event.test_mode && process.env.KIESSE_BOOKING_SYNC_AUTOMATIONS_ENABLED === 'true'
+    const previousDeal = dispatchEnabled
+      ? await readProjectionDeal(mirror.accountId, event.booking_id, event.role, event.test_mode).catch(() => null)
+      : null
 
     // Snapshot only; never calls Meta, AI, booking creation, or a payment gateway.
     const {data,error}=await supabaseAdmin().rpc('sync_kiesse_booking',{
@@ -88,7 +92,7 @@ export async function POST(request: Request) {
     if(error || !data || !['synced','stale','duplicate','conflict'].includes(data.state)) return reply('unavailable',503)
 
     // Only dispatch deal_stage_changed on a genuinely synced state transition (never on duplicate/stale/conflict).
-    if (data.state === 'synced') {
+    if (dispatchEnabled && data.state === 'synced') {
       void (async () => {
         try {
           const currentDeal = await readProjectionDeal(mirror.accountId, event.booking_id, event.role, event.test_mode)
