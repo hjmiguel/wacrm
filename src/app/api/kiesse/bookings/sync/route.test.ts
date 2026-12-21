@@ -74,7 +74,8 @@ describe("POST /api/kiesse/bookings/sync deal_stage_changed hook", () => {
     process.env.KIESSE_BOOKING_SYNC_ENABLED = "true";
     process.env.KIESSE_BOOKING_SYNC_SECRET = secret;
     process.env.KIESSE_BOOKING_SYNC_PILOT_PHONE = pilot;
-    process.env.KIESSE_BOOKING_SYNC_TEST_MODE = "true";
+    process.env.KIESSE_BOOKING_SYNC_TEST_MODE = "false";
+    process.env.KIESSE_BOOKING_SYNC_AUTOMATIONS_ENABLED = "true";
     mocks.dispatchSpy.mockClear();
     mocks.stageReads = [];
     mocks.rpcResult = { data: { state: "synced" }, error: null };
@@ -86,7 +87,7 @@ describe("POST /api/kiesse/bookings/sync deal_stage_changed hook", () => {
       { dealId: "deal-1", pipelineId: "pipe-c", stageId: "st-approved", contactId: "c-1", stageName: "Aprovada — aguarda pagamento" },
     ];
     const req = signedRequest(
-      { version: 1, booking_id: 500, role: "clientes", test_mode: true, revision: 2, phone: pilot, approval: "approved", payment: "unpaid", amount_minor: 1500000, has_reference: true },
+      { version: 1, booking_id: 500, role: "clientes", test_mode: false, revision: 2, phone: pilot, approval: "approved", payment: "unpaid", amount_minor: 1500000, has_reference: true },
       secret,
     );
     const res = await POST(req);
@@ -106,13 +107,33 @@ describe("POST /api/kiesse/bookings/sync deal_stage_changed hook", () => {
     });
   });
 
+  it("does not dispatch in pilot mode, even with an automation flag accidentally enabled", async () => {
+    process.env.KIESSE_BOOKING_SYNC_TEST_MODE = "true";
+    const res = await POST(signedRequest(
+      {version: 1, booking_id: 500, role: "clientes", test_mode: true, revision: 2, phone: pilot, approval: "approved", payment: "unpaid", amount_minor: 1500000, has_reference: true}, secret
+    ));
+    expect(res.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mocks.dispatchSpy).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch non-test snapshots while the automation flag is disabled", async () => {
+    process.env.KIESSE_BOOKING_SYNC_AUTOMATIONS_ENABLED = "false";
+    const res = await POST(signedRequest(
+      {version: 1, booking_id: 500, role: "clientes", test_mode: false, revision: 2, phone: pilot, approval: "approved", payment: "unpaid", amount_minor: 1500000, has_reference: true}, secret
+    ));
+    expect(res.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mocks.dispatchSpy).not.toHaveBeenCalled();
+  });
+
   it("does NOT dispatch on idempotent duplicate replay", async () => {
     mocks.rpcResult = { data: { state: "duplicate" }, error: null };
     mocks.stageReads = [
       { dealId: "deal-1", pipelineId: "pipe-c", stageId: "st-approved", contactId: "c-1", stageName: "Aprovada — aguarda pagamento" },
     ];
     const req = signedRequest(
-      { version: 1, booking_id: 500, role: "clientes", test_mode: true, revision: 2, phone: pilot, approval: "approved", payment: "unpaid", amount_minor: 1500000, has_reference: true },
+      { version: 1, booking_id: 500, role: "clientes", test_mode: false, revision: 2, phone: pilot, approval: "approved", payment: "unpaid", amount_minor: 1500000, has_reference: true },
       secret,
     );
     const res = await POST(req);
@@ -127,7 +148,7 @@ describe("POST /api/kiesse/bookings/sync deal_stage_changed hook", () => {
       { dealId: "deal-1", pipelineId: "pipe-c", stageId: "st-approved", contactId: "c-1", stageName: "Aprovada — aguarda pagamento" },
     ];
     const req = signedRequest(
-      { version: 1, booking_id: 500, role: "clientes", test_mode: true, revision: 3, phone: pilot, approval: "approved", payment: "unpaid", amount_minor: 1500000, has_reference: true },
+      { version: 1, booking_id: 500, role: "clientes", test_mode: false, revision: 3, phone: pilot, approval: "approved", payment: "unpaid", amount_minor: 1500000, has_reference: true },
       secret,
     );
     const res = await POST(req);
