@@ -1,0 +1,24 @@
+# Registo de execução — 21/12/2026, WAT
+
+## Correcção nativa efectuada
+- Painel Mbanji Whatsapp Settings retornava HTTP erro de servidor. Log Laravel 07:05:41: classe ModulesWhatsappServicesCrmKiesseSettingsManager não encontrada.
+- Vista modules/Whatsapp/Views/admin/settings/whatsapp.blade.php: corrigidas exclusivamente duas referências ao namespace (partnersV2PanelLinkTtlMinutes e partnersV2StepUpTtlMinutes), de ModulesWhatsappServicesCrmKiesseSettingsManager para \\Modules\\Whatsapp\\Services\\Crm\\KiesseSettingsManager. Hostinger diff +2/-2, apenas um ficheiro. Painel reaberto com sucesso. Nenhum interruptor de envio alterado.
+- Encaminhamento comercial Clientes 501 e Parceiros 050 já ON, destinos global e ambos os canais 244976098504, allowlist apenas 244946229416. Aviso geral do cliente 501 OFF e pilot-only ON com allowlist piloto. Parceiros 2.0 ON com allowlist piloto. Não duplicar configuração. README-NEW-USER-ALERT.md prevê alerta de registo para 504 mediante template aprovado; confirmar Meta antes de activar. Handoff não equivale a cópia universal dos avisos de reserva.
+- Registo nativo existe: RegisterController usa evento Registered; IdentityService::startIdentity cria conta, envia confirmação e regista auditoria; verifyOtp regista outcome verified. userForPhone pode gravar vínculo, portanto não usar como prova de identidade. O adaptador CLI desta branch lê conta e audit hash nativo, requer email confirmado e correspondência única para ligação activa ao CRM, não cria conta paralela. PHP lint e execução ainda pendentes.
+
+## Validação interactiva
+- Perfil WhatsApp Web confirmado: +244 946 229 416, piloto autorizado.
+- 07:19: canal 050 reconheceu Heitor, conta n.º 7, sem login e sem modificar reservas. Resposta observada no WhatsApp e CRM.
+- 07:19–07:20: pedido de atendimento humano no 050. CRM recebeu pedido e resposta da IA. Laravel 07:20:06 commercial handoff processed, channel parceiros, status sent, has_provider_message_id true. Confirma aceitação do envio pelo fornecedor para destino configurado 504; leitura pelo destinatário não confirmada.
+- 07:20: mensagem 501 recebida no CRM, sem resposta IA; log confirma pausa por handoff humano. CRM mostrava ambos os canais em atendimento humano. Retomada exclusivamente no 501 confirmou IA activa 501, humano 050. 07:22: novo pedido de identificação recebido no CRM, mas não foi observada resposta no WhatsApp; não considerar aprovado. Retomado 050 no final, ambos os canais piloto IA activa.
+- Reservas de teste históricas #1000129 aprovada e #1000130 recusada: estados observados no CRM e mensagens 501 no histórico com 0 Kz, sem cobrança. Não foram geradas novas reservas, referências ou pagamentos nesta sessão.
+- P3: CRM mantém espelhamento; envio directo Meta/CRM desactivado nos dois canais. Não activar automações.
+
+## Pipeline: causa técnica confirmada
+- API src/app/api/kiesse/bookings/sync/route.ts valida event.phone === KIESSE_BOOKING_SYNC_PILOT_PHONE e event.test_mode === KIESSE_BOOKING_SYNC_TEST_MODE. Esta restrição explica por que o pipeline mostra apenas reservas internas (5 clientes, 7 parceiros na auditoria anterior), mesmo existindo reservas reais na Mbanji. Preservar até autorização de publicação controlada.
+- UI abre Pipeline de vendas vazio; gestão permite editar etapas, não permite definir predefinido. Não renomear ou eliminar pipeline genérico nem alterar IDs das etapas. Corrigir a vista principal e integrar pedidos pré-reserva reutilizando LeadService, quote_event e booking sync. O quote_event é telemetria (hash de telefone); não converter hash em contacto nem criar negócio duplicado. Necessária uma chave estável de solicitação/lead e associação transaccional ao booking ID quando existir. Não inventar registros para preencher quadros. Confirmar contrato fonte de leads/comercial e esquema supabase antes de migrar.
+- Supabase main Production único; branch temporário custa $0.01344/hora até remoção. Aguardada autorização de criação. Não executar SQL no main. É necessário confirmar que Hostinger preview aponta ao branch isolado e que dev Mbanji usa credenciais próprias; testar via fonte real, sem envio a clientes fora do piloto.
+
+## Adaptador piloto
+- scripts/mbanji-customer-directory-pilot.php: modo default dry-run read-only, --app, --pilot-id, --pilot-phone; valida conta, role, estado, logs de verificação, correspondência única. Não consultar texto de chat como prova de identidade.
+- Somente após validar isolamento: --apply com --preview-host, --url e --state privado (primeira vez --init). Não enviar para CRM de produção. Estado/revisão persistidos para retry. Testar PHP lint, esquema, audit match e pending/active/revoked, sem gerar mensagens. Não é hook imediato: reconciliação agendada após prova; reaproveitar outbox nativa se existir. Não criar cron em produção antes da aprovação do piloto.
