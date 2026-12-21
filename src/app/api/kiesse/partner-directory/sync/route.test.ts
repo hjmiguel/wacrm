@@ -25,6 +25,7 @@ describe('partner directory sync route', () => {
     vi.stubEnv('KIESSE_MIRROR_ACCOUNT_ID',account)
     vi.stubEnv('KIESSE_MIRROR_PHONE_NUMBER_IDS','12345678')
     vi.stubEnv('KIESSE_PARTNER_DIRECTORY_ENABLED','true')
+    vi.stubEnv('KIESSE_PARTNER_DIRECTORY_PILOT_ID','7')
     rpc.mockReset().mockResolvedValue({ data:{result:'applied', revision:1}, error:null })
     requireRole.mockReset()
   })
@@ -44,6 +45,12 @@ describe('partner directory sync route', () => {
     expect((await POST(request({...event,account_id:'different'}))).status).toBe(422)
     expect(rpc).not.toHaveBeenCalled()
   })
+  it('excludes missing configuration and outside-pilot source IDs', async () => {
+    expect((await POST(request({...event,mbanji_user_id:8}))).status).toBe(403)
+    vi.stubEnv('KIESSE_PARTNER_DIRECTORY_PILOT_ID','')
+    expect((await POST(request())).status).toBe(403)
+    expect(rpc).not.toHaveBeenCalled()
+  })
   it('dispatches only to the tenant-scoped commercial RPC', async () => {
     expect((await POST(request())).status).toBe(200)
     expect(rpc).toHaveBeenCalledExactlyOnceWith('sync_kiesse_partner_directory',{
@@ -51,7 +58,7 @@ describe('partner directory sync route', () => {
       p_phone_e164:event.phone_e164,p_email:event.email,p_approval_status:'active'})
   })
   it('reports revision/phone conflicts and outages', async () => {
-    for (const result of ['revision_conflict','phone_conflict']) {
+    for (const result of ['revision_conflict','phone_conflict','contact_conflict']) {
       rpc.mockResolvedValueOnce({data:{result},error:null})
       expect((await POST(request())).status).toBe(409)
     }
