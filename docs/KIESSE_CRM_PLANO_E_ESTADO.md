@@ -1,779 +1,4 @@
-# Mbanji — Kiesse CRM: plano director consolidado, ponto de situação e plano de execução restante
-
-**Data de referência:** 19/12/2026 (hora de Luanda, WAT) — versão consolidada que incorpora as evidências verificadas da publicação em piloto da PR #13 (deploy às 13:35:40 WAT e verificações live das 13:36–13:39 WAT) e o plano de execução restante proposto  
-**Empresa:** Mbanji  
-**Sistemas:** crm.mbanji.ao, mbanji.ao, WhatsApp Business API (Meta), ProxyPay/Multicaixa  
-**Repositório CRM:** https://github.com/hjmiguel/wacrm  
-**Documento de referência:** Plano director de centralização da Kiesse no CRM ([PR #9](https://github.com/hjmiguel/wacrm/pull/9)).  
-**Estado global:** `quote_event` v1 publicado no CRM (PR #16) e bandeiras P1.V activas na mbanji.ao apenas para o piloto autorizado (20/12, 01:50 WAT — secção 5.12). integração publicada parcialmente; operações transaccionais limitadas ao piloto; migração da titularidade dos canais por concluir. P1 configurada em rascunho no CRM (19/12, 15:15–15:18 WAT — secção 5.8): 4 fluxos novos em rascunho, 6 automações novas inactivas, 39 templates Meta aprovados registados localmente e estrutura de atendimento humano preparada, sem qualquer envio pelo CRM. Módulo P1.V — Visualizador interactivo Kiesse: P1.V.0 inventariado (secção 5.9) e P1.V.1 + P1.V.2 implementados e validados em isolamento na mbanji.ao em modo estritamente só de leitura (sem botão de reserva nem ícone/logo WhatsApp) com `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão (19/12, 20:30–20:36 WAT — secção 5.10).
-
-> Este documento distingue código integrado, publicação, activação e validação operacional. Consolida o plano director mantido na PR #9, com as evidências técnicas verificadas em 19/12/2026, e o plano de execução restante revisto na mesma data. Esta revisão é apenas documental: não constitui uma nova auditoria aos servidores nem uma nova execução dos testes reportados, e não autoriza uma mudança de emissor ou uma cobrança real.
-
----
-
-## 1. Resumo executivo
-
-A Mbanji pretende utilizar o WhatsApp como primeiro meio de interacção com clientes e parceiros, o CRM como centro de atendimento, automação e gestão e a plataforma Mbanji como fonte de verdade para os dados e operações comerciais.
-
-Os dois agentes Kiesse têm perfis independentes no CRM. O catálogo real, as consultas a reservas e as decisões do parceiro já têm integração operacional em piloto. A publicação da Kiesse Clientes (PR #13, integrada em `main` e publicada em `crm.mbanji.ao` a 19/12 às 13:35 WAT) acrescentou o receptor de criação de reservas na Mbanji, o registo persistente de idempotência e o painel de operação e consulta do pagamento, activados exclusivamente para o número piloto autorizado.
-
-A aprovação e a recusa foram testadas directamente pela API de decisão com reservas internas de valor zero, sem efeitos financeiros, e a sincronização do pipeline Parceiros está validada com três reservas internas. A sincronização efectiva do pipeline Clientes após uma nova reserva permanece por validar, tal como os botões do painel do CRM. Falta ainda exercitar os botões do painel, criar uma reserva elegível com montante positivo em ambiente controlado, validar a referência Multicaixa em sandbox e concluir a transferência exclusiva da gestão dos dois canais para o CRM.
-
-Foi ainda implementado e validado em isolamento, a 19/12/2026 (20:30–20:36 WAT, secção 5.10), o visualizador estritamente só de leitura **P1.V.1 + P1.V.2** (`/kiesse/cotacao/{token}` na `mbanji.ao`, sem botão de reserva nem logo/botão clicável do WhatsApp, por decisão de produto), mantido com a bandeira `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão e sem alterar o carrossel nativo em produção.
-
-**Decisão operacional:** manter os canais nativos existentes durante o desenvolvimento, com o CRM em espelhamento e os comandos de negócio limitados ao piloto. Não activar um segundo emissor, nem executar pagamentos de produção para testar.
-
-## 2. Arquitectura actual e arquitectura de destino
-
-### 2.1 Estado actual de transição
-
-```mermaid
-flowchart TD
-  C["Kiesse Clientes · +244 976 098 501"] --> META["WhatsApp Business API · Meta"]
-  P["Kiesse Parceiros · +244 931 795 050"] --> META
-  META <--> M["mbanji.ao · receptor e emissor nativo"]
-  M <-->|"Espelhamento e eventos autenticados"| CRM["crm.mbanji.ao · agentes IA, histórico e pipelines"]
-  CRM -->|"APIs operacionais restritas ao piloto"| M
-  M --> B["Reservas · parceiros · preços · disponibilidade · pagamentos"]
-```
-
-### 2.2 Estado final pretendido
-
-```mermaid
-flowchart TD
-  C["Kiesse Clientes · +244 976 098 501"] <--> META["WhatsApp Business API · Meta"]
-  P["Kiesse Parceiros · +244 931 795 050"] <--> META
-  META <--> CRM["crm.mbanji.ao · emissor e receptor únicos"]
-  CRM <--> A["IA · Autenticação · Histórico · Operadores"]
-  CRM <--> F["Fluxos · Automações · Disparos · Pipelines"]
-  CRM <-->|"API operacional e eventos persistentes"| M["mbanji.ao · sistema de registo"]
-  M --> R["Reservas · Disponibilidade · Parceiros"]
-  M --> Q["Propriedades · Preços · Pagamentos"]
-  M <--> G["ProxyPay / Multicaixa"]
-```
-
-| Componente | Responsabilidade final |
-|---|---|
-| Meta | Transporte WhatsApp, templates, estados de entrega e webhooks. |
-| CRM | Caixa de entrada, identificação, encaminhamento por canal, agentes IA, resposta, fluxos, automações, disparos, pipelines, intervenção humana e auditoria. |
-| Mbanji | Autoridade de disponibilidade, preços, titularidade, reservas, aprovação do parceiro, pagamentos e regras comerciais. |
-| ProxyPay | Emissão de referência e confirmação financeira validada no backend. |
-
-**Princípios obrigatórios**
-
-- Configurar primeiro no painel CRM, no espaço de trabalho empresarial da Mbanji (conta de administração de referência da operação); desenvolver código apenas para as capacidades não suportadas nativamente. Respeitar as permissões dos membros do espaço de trabalho.
-- Um único emissor lógico por canal e por evento; a mudança de titularidade é sequencial e sem auto-resposta concorrente.
-- A informação e as permissões são isoladas por canal e utilizador. A IA não substitui as verificações do servidor.
-- Nenhuma consulta de parceiros sem autorização e escopo da conta.
-- Alojamentos, hotéis, tours e experiências requerem aprovação obrigatória do parceiro antes da emissão de referência ou início do pagamento.
-- Uma reserva pendente é um pedido de disponibilidade, não uma reserva garantida.
-- O número único da reserva é distinto da referência Multicaixa. Nunca inventar preços, disponibilidade, referências ou estados.
-- O parceiro não pode reservar o próprio anúncio. Pode reservar anúncios de terceiros, como cliente, no 501.
-- Os montantes são apresentados em AOA/Kz e a moeda padrão dos novos negócios é AOA.
-- Preservar o atendimento existente até validar a transferência de responsabilidade.
-- Não expor tokens, PIN, códigos de autenticação, números pessoais do piloto ou segredos em GitHub, documentação, prompts ou logs. Este repositório é público.
-
-## 3. Progresso de acordo com o plano director original
-
-| Fase | Estado | Resultados | Critério ainda por cumprir |
-|---|---|---|---|
-| 0 — Auditoria e baseline | Parcial | Inventário inicial, preflight, protecção e plano de reversão. | Inventário final dos emissores, WABAs, filas, regras de envio, tokens (apenas nomes), workspace, permissões, versões, logs, métricas de base e ensaio de recuperação (backup/restauro testado). |
-| 1 — API e eventos Mbanji | Parcial, publicada | API de consultas, decisões, receptor de reservas, comunicação assinada e sincronização de estados. | Finalizar contratos das restantes operações, outbox completa, reconciliação, concorrência, histórico de entrada/saída, templates, conexões e testes ponta a ponta. |
-| 2 — CRM em modo sombra | Em validação, publicada | Perfis independentes, multicanal, espelho, consultas, pipelines e pré-visualização segura. | Comparação de respostas sem envio com o legado, validação de mídia, templates, estados, autenticação/expiração, menu, handoff e segregação. |
-| 3 — Piloto Parceiros 050 | Operações publicadas no piloto; aprovação e recusa reais validadas pela API (19/12); cutover pendente | Consulta, identidade, confirmação e recusa pela API, sincronização de três reservas. | Exercitar botões do painel CRM e botões WhatsApp, referência após aprovação com valor positivo, autenticação e passagem exclusiva do emissor. |
-| 4 — Clientes 501 | Em curso; operações publicadas e activadas apenas no piloto (PR #10–#13 em `main`); cutover pendente | Catálogo real, API protegida, receptor Mbanji com idempotência, painel de reservas e consulta do pagamento. | Exercitar a criação pelo painel com sessão de administrador, sincronização efectiva do pipeline Clientes, sandbox, handoff, regressão e transferência controlada do emissor. |
-| 5 — Jornada web e notificações | Parcial | Regras comerciais de aprovação, número de reserva, sistema de notificações nativo e eventos de negócio. | Aprovação obrigatória no website e no WhatsApp para todas as categorias; testar toda a jornada, referência única, callback, cancelamento, disponibilidade, templates, fluxos e automações. |
-| 6 — Consolidação | Pendente | Documentação técnica inicial e vários testes registados. | Reconciliação de histórico, desactivação da emissão concorrente legada, recuperação de falhas, alertas, auditoria, acesso por funções, backup, versionamento do backend, formação e aceitação. |
-| 7 — Expansão Parceiros | Pendente | Piloto restrito. | Autorização explícita, abertura gradual da allowlist por pequenos lotes, validação de carga, observação, monitorização e suporte. |
-
-Não se atribui percentagem artificial de conclusão: os gates de segurança e operação determinam a conclusão de cada fase.
-
-## 4. Funcionalidades e ferramentas
-
-### 4.1 Kiesse Clientes (+244 976 098 501)
-
-| Funcionalidade | Situação |
-|---|---|
-| Perfil independente e motor IA partilhado autorizado | Configurado no CRM |
-| Pesquisa real de alojamentos, hotéis, tours e experiências | Integrada em modo de pré-visualização (PR #10 e #11) |
-| Painel de pedido de reserva, confirmação explícita e consulta de pagamento | Publicado em piloto (PR #13, merge `a1b12c77`); botões por exercitar com sessão de administrador |
-| Receptor de negócio na Mbanji e registo persistente de idempotência | Implementados e publicados; 13/13 testes isolados aprovados; verificações live de segurança aprovadas (secção 5.3) |
-| Identidade e limites por workspace, canal, conta e piloto | Validados nos testes do receptor e nas verificações live; percurso real pelo painel a confirmar |
-| Bloqueio de auto-reserva | Implementado no percurso nativo; regressão no CRM por validar |
-| Aprovação obrigatória antes do pagamento | Regra protegida; testar todas as categorias e origens |
-| Referência Multicaixa após aprovação | Validada em ProxyPay Sandbox isolado (entidade `30037`, `15.000,00 AOA`, callback e sincronização CRM — secção 5.5); envio WhatsApp autorizado pendente do fecho interactivo de P0.2 |
-| Consulta de estado do pagamento | Testada live com reservas do cliente piloto (#1000084 e #1000045) |
-| Pipeline Clientes | Código de sincronização integrado (PR #12 e #13); execução efectiva após uma nova reserva pendente |
-| Mensagens, fluxos e intervenção humana pelo CRM | Cutover pendente |
-
-### 4.2 Kiesse Parceiros (+244 931 795 050)
-
-| Funcionalidade | Situação |
-|---|---|
-| Perfil independente no CRM | Configurado |
-| Identificação por telefone e autenticação por e-mail | Implementadas no percurso nativo, com correcção do erro 419 (CSRF) aplicada e validada a 19/12 |
-| Boas-vindas, menu e retorno ao WhatsApp após autenticação | Revalidar comportamento ponta a ponta durante a migração |
-| Consultas de reservas, anúncios e receitas | Integradas |
-| Aprovação e recusa com dupla confirmação | Testadas através da API (#1000085 aprovada, #1000087 recusada); confirmar botões do CRM e do WhatsApp |
-| Filtragem por conta e propriedade | Validada nos testes de autorização |
-| Preço e calendário | Capacidade existente no legado; integração operacional no CRM por consolidar |
-| Pipeline Parceiros | Sincronização testada com três reservas internas |
-| Canal gerido exclusivamente pelo CRM | Pendente |
-
-### 4.3 Módulos nativos do CRM
-
-| Módulo | Situação | Instrução |
-|---|---|---|
-| Agentes IA | Perfis configurados | Editar instruções por perfil e manter modo teste até ao cutover. |
-| Conexões WhatsApp | Multicanal em espelhamento | Associar números a contas/canais correctos; não introduzir valores de e-mail no campo WABA ID; não activar ligação directa concorrente. |
-| Caixa de entrada | Integração parcial | Verificar mensagens de entrada, saída, media, estados e separação por canal. |
-| Contactos, campos e tags | Disponíveis | Usar perfis verificados e etiquetas, nunca como substituto de autorização. |
-| Pipelines | Configurados | Sincronizar exclusivamente por evento autenticado e identificador de reserva. |
-| Moeda | AOA padrão | Preservar histórico sem converter negócios antigos indevidamente. |
-| Fluxos | Configurados em rascunho (P1, 19/12) | 6 fluxos no workspace Mbanji, todos em rascunho (4 novos P1 + 2 anteriores da Fase 4); validação do editor com 0 erros. Não activar antes do cutover. |
-| Automações | Configuradas inactivas (P1, 19/12) | 8 automações, todas inactivas (6 novas P1 + 2 anteriores de triagem); sem passos de envio. Activar progressivamente, após desactivar regra concorrente. |
-| Disparos | Por integrar | Usar apenas templates autorizados, consentimento e escopo validado. |
-| Templates | Sincronizados localmente (P1, 19/12) | 39 templates aprovados registados em `message_templates` (38 da WABA Clientes + `kiesse_partner_new_booking` da WABA Parceiros, aprovado/UTILITY/pt_PT). O botão de sincronização do CRM depende de `whatsapp_config`, mantido vazio; registo feito por escrita local equivalente. |
-| Operadores | Por validar integralmente | Transferência interrompe respostas automáticas até devolução explícita. |
-
-## 5. Evidência técnica e última publicação
-
-A distinção entre código integrado, publicação e activação é essencial.
-
-| PR | Entrega | Estado conhecido |
-|---|---|---|
-| [#1](https://github.com/hjmiguel/wacrm/pull/1) | Espelhamento nativo sem envio concorrente | Integrado ([documentação técnica](kiesse-native-mirror.md)) |
-| [#2](https://github.com/hjmiguel/wacrm/pull/2), [#3](https://github.com/hjmiguel/wacrm/pull/3) | Perfis independentes Kiesse Clientes e Parceiros | Integrados/publicados no painel, modo teste (PR #3, `1e05de48`) |
-| [#4](https://github.com/hjmiguel/wacrm/pull/4) | Diagnóstico WhatsApp multicanal | Integrado/publicado (`a5aab904`) |
-| [#5](https://github.com/hjmiguel/wacrm/pull/5) | API operacional de leitura | Integrado/publicado (`2f503b63`) |
-| [#6](https://github.com/hjmiguel/wacrm/pull/6) | Consultas operacionais do piloto | Integrado/publicado (`e0953141`) |
-| [#7](https://github.com/hjmiguel/wacrm/pull/7) | Simulação de aprovação/recusa | Integrado/publicado e testado (`f051f7ea`) |
-| [#8](https://github.com/hjmiguel/wacrm/pull/8) | Decisões efectivas com dupla confirmação | Integrado/publicado; aprovação e recusa reais executadas pela API de decisão com o parceiro piloto (19/12, 08:58 WAT) — ver secção 5.1 ([58b830fb](https://github.com/hjmiguel/wacrm/commit/58b830fbbb734ba430bdadb5e55fc57d94637a75)) |
-| [#9](https://github.com/hjmiguel/wacrm/pull/9) | Plano director e documentação | Rascunho aberto (ramo `docs/kiesse-plano-status-20261219`) |
-| [#10](https://github.com/hjmiguel/wacrm/pull/10), [#11](https://github.com/hjmiguel/wacrm/pull/11) | Pré-visualização segura do catálogo real na Kiesse Clientes e isolamento das auto-respostas | Integrados em `main` (`a5339e36`, `d0dee0ed`) |
-| [#12](https://github.com/hjmiguel/wacrm/pull/12) | Webhook assinado de reservas e sincronização idempotente dos pipelines | Integrado em `main`, merge `290505d1` (`sync_kiesse_booking` para `clientes` e `parceiros`); piloto Parceiros publicado/testado |
-| [#13](https://github.com/hjmiguel/wacrm/pull/13) | Kiesse Clientes piloto — receptor Mbanji com idempotência persistente, painel CRM e sync do pipeline Clientes | Integrada em `main` (commit do ramo `30242cd5`, merge [`a1b12c77`](https://github.com/hjmiguel/wacrm/commit/a1b12c774bca757e7998f8d9d47990e37c1a3b3e)) e publicada em `crm.mbanji.ao`; activada exclusivamente para o número piloto (secções 5.2 e 5.3) |
-| — | Pipeline operacional integral CRM e envio em produção | Não concluído; exige piloto real, reconciliação e transferência de responsabilidade |
-| — | Template `kiesse_partner_new_booking` na Meta | Submetido; último estado conhecido PENDING em 17/12; revalidar antes de usar fora da janela de conversação |
-
-O CRM foi publicado na Hostinger a 19/12/2026: deploy `01a28e4c` concluído às 13:35:40 WAT, a partir de `main` no commit `a1b12c77`, e a integração operacional Clientes foi activada apenas para o piloto (secção 5.3). À data desta consolidação, `main` no GitHub continua em `a1b12c77`. Registo anterior: o hPanel de crm.mbanji.ao indicava a PR #8 / commit `58b830fb` como Completed / Current (19/12, 08:12, hora exibida pelo painel) e o painel dos agentes observado indicava “Perfis de teste” e “WhatsApp desactivado” para ambos.
-
-### Evidências técnicas registadas
-
-- Backend Mbanji: `POST /api/kiesse/crm/business/client-booking`; tabela `kiesse_crm_booking_idempotency`; HMAC e allowlist separados.
-- CRM: `/api/ai/kiesse-client-bookings`; painel `KiesseClientBookingPanel`; biblioteca `src/lib/kiesse/client-booking.ts`.
-- Decisões Parceiros: `/api/ai/kiesse-decisions`; endpoint de decisão autenticado na Mbanji.
-- Sincronização: `/api/kiesse/bookings/sync`; RPC `sync_kiesse_booking`; migrations 075/076; unicidade por conta, reserva, papel e ambiente.
-- Testes: TypeScript sem erros, ESLint sem erros, Vitest 2079/2079 testes (186 ficheiros), build 60/60 páginas, 13/13 testes de segurança/idempotência do receptor Mbanji, verificações de saúde HTTP 200.
-- Reservas internas: #1000085 aprovada, #1000086 aprovada noutro percurso, #1000087 recusada; todas têm montante zero e cliente interno distinto do piloto. A repetição de decisões não mudou novamente os estados. O responsável exacto pela aprovação de #1000086 não foi determinado.
-- Pipeline Parceiros: três cartões sincronizados; replay devolveu `duplicate` sem criar novos registos. Produtor assinado do piloto com execução periódica e recibo de sincronização.
-- Clientes: consulta autenticada live de #1000084 (pendente) e #1000045 (aprovada), ambas sem referência; acesso às reservas de outra conta (#1000085 e #1000087) rejeitado com `not_eligible`.
-- As verificações reportadas não geraram novas referências Multicaixa, cobranças ou mensagens WhatsApp pelo CRM.
-
-**Nota ProxyPay / Multicaixa:** o checkout de produção na Mbanji permanece inalterado (entidade `11367`, `g_proxypay_sandbox` vazio). Em 19/12/2026 (14:54 WAT), a emissão com valor positivo (`15.000,00 AOA`), idempotência, simulação de pagamento e validação de callback foram validadas em **ProxyPay Sandbox isolado** (entidade temporária `30037`, secção 5.5), sem tocar na produção.
-
-### 5.1 Intervenção P0 — 19/12/2026, 08:58 WAT
-
-- **CRM (PR #8, `58b830fb`):** publicada e validada em crm.mbanji.ao (hPanel: Completed / Current). As 24 variáveis de ambiente do CRM foram preservadas, incluindo a credencial de escrita exclusiva e o escopo restrito ao parceiro piloto. A API de escrita da Mbanji passou 8/8 validações de segurança (assinatura inválida 401, timestamp expirado 401, número fora do piloto 422, canal não autorizado 422, falta de dupla confirmação 422, repetição de pedido 409, sessão expirada bloqueada em `prepare` e em `execute`).
-- **Autenticação por e-mail do parceiro:** foi corrigido o erro HTTP 419 (CSRF) em `POST /whatsapp/partner/verify` na Mbanji, acrescentando esta rota às excepções de CSRF em `bootstrap/app.php` (cópia de segurança `bootstrap/app.php.bak-20261219`). Validação em produção sem cookie: a rota passou a responder HTTP 400 (pedido inválido tratado pela aplicação) em vez de 419; `GET /` manteve HTTP 200. O objectivo é permitir que o link de confirmação enviado por e-mail funcione nos navegadores internos dos telemóveis e redireccione para o WhatsApp. O link continua protegido por token de uso único, expiração e limite de tentativas.
-- **Sessão do piloto:** renovada pelo próprio parceiro piloto através do percurso normal (WhatsApp + confirmação por e-mail); válida até 09:03 WAT. Não houve qualquer alteração manual à autenticação.
-- **Reservas internas controladas:** foram preparadas duas reservas internas de teste do parceiro piloto (#1000085 para confirmar e #1000086 para recusar), com cliente interno de teste, sem e-mail nem telefone, alojamento interno em rascunho e total 0 Kz. Às 08:52:34 WAT, a #1000086 foi aprovada pelo próprio parceiro piloto fora da API de decisão do CRM (motivo de decisão vazio, diferente de `crm_partner_pilot`), pelo que deixou de estar elegível para o teste de recusa. Foi criada uma terceira reserva interna com o mesmo modelo (#1000087) para o teste de recusa. Foi guardada cópia de segurança em JSON das reservas e aprovações do piloto antes dos testes.
-
-| Teste P0 (API de decisão, `prepare` → `execute` com dupla confirmação) | Resultado |
-|---|---|
-| Aprovação #1000085 — `prepare` confirmar | HTTP 200, `prepared`, ticket válido 180 s |
-| Aprovação #1000085 — `execute` | HTTP 200, `decided` / `approved`; reserva `processing` → `unpaid`; aprovação `pending` → `approved` (`crm_partner_pilot`, 08:58:40) |
-| Aprovação #1000085 — repetição do mesmo ticket | HTTP 200, `already_consumed`; estado inalterado |
-| Aprovação #1000085 — novo `prepare` após decisão | HTTP 200, `not_eligible`; estado inalterado |
-| Recusa #1000087 — `prepare` recusar | HTTP 200, `prepared`, ticket válido 180 s |
-| Recusa #1000087 — `execute` | HTTP 200, `decided` / `rejected`; reserva `processing` → `cancelled`; aprovação `pending` → `rejected` (`crm_partner_pilot`, 08:58:41) |
-| Recusa #1000087 — repetição do mesmo ticket | HTTP 200, `already_consumed`; estado inalterado |
-| Recusa #1000087 — novo `prepare` após decisão | HTTP 200, `not_eligible`; estado inalterado |
-| Pagamentos / referências Multicaixa | Nenhuma linha nova em `bc_booking_payments` (15 antes e depois); nenhum pagamento associado às reservas de teste; nenhuma referência gerada |
-| Filas e notificações | Fila `jobs` vazia antes e depois (o envio automático da referência só é agendado para reservas com origem WhatsApp e total > 0, o que não se aplica às reservas internas); nenhum metadado de notificação de pagamento nas reservas de teste; reservas sem e-mail nem telefone de cliente |
-| Auditoria | Uma entrada `Kiesse CRM partner decision` por decisão no log da Mbanji (08:58:40 aprovação, 08:58:41 recusa) |
-| Espelhamento CRM | `kiesse_crm_mirror_outbox`: 151/151 entregues, 0 falhas, 0 pendentes; as decisões não geraram eventos novos no outbox — a sincronização dos estados das reservas com o pipeline do CRM continuava por validar nesta intervenção (posteriormente testada para o pipeline Parceiros, PR #12) |
-| Disponibilidade | mbanji.ao HTTP 200; crm.mbanji.ao e `/api/health` HTTP 200 (`database: ok`) |
-
-**Limites desta validação:** os comandos foram enviados directamente à API de decisão da Mbanji com o mesmo contrato assinado usado pelo CRM (não através dos botões do painel); os botões do painel do CRM não foram exercitados nesta execução. As reservas internas têm total 0 Kz, pelo que a geração única da referência Multicaixa após aprovação real com valor não foi testada. A origem exacta da aprovação da #1000086 às 08:52:34 não foi determinada pelos registos disponíveis.
-
-### 5.2 Etapa 5 — Kiesse Clientes piloto (19/12/2026, 13:20 WAT)
-
-- **Receptor operacional na Mbanji (aplicação bc-cms de mbanji.ao):**
-  - Publicado endpoint `POST /api/kiesse/crm/business/client-booking` (`CrmBusinessClientBookingController`, `CrmClientBookingService`, `config/kiesse_crm_client_booking.php`), **desactivado por omissão** (`KIESSE_CRM_CLIENT_BOOKING_ENABLED=false`, verificado em produção com `HTTP 503 {"state":"disabled"}`). Cópia de segurança de `modules/Whatsapp/Routes/api.php` guardada em `api.php.bak-20261219`.
-  - Criada tabela MySQL dedicada `kiesse_crm_booking_idempotency` (chaves únicas em `idempotency_key` e `request_id`) para garantir protecção persistente contra criação duplicada de reservas, mesmo em caso de repetição de bilhete ou reinício de cache.
-  - Validação: `php -l` 4/4 ficheiros sem erros; `https://mbanji.ao/` em `HTTP 200`; **13/13** testes de segurança e idempotência aprovados em processo isolado (desactivado por omissão 503, HMAC inválido 401, timestamp expirado 401, número fora do piloto 422, canal errado 422, montantes `<= 0` 422, `execute` sem `confirmed: true` 422, repetição de `request_id` em cache e BD 409, oferta em rascunho bloqueada, replay idempotente por `idempotency_key` sem duplicação, isolamento de propriedade em `payment_status` e expiração de bilhete).
-- **CRM (`hjmiguel/wacrm`, PR #13 — ramo `kiesse/client-booking-pilot`, commit `30242cd5`):**
-  - Extraída biblioteca testável `src/lib/kiesse/client-booking.ts` com validação estrita das acções `prepare`, `execute` e `payment_status`, sanitização sem exposição de referências antes da aprovação e sincronização idempotente automática do pipeline de clientes (`syncClientBookingPipeline` → RPC `sync_kiesse_booking` com `p_role = 'clientes'`, `p_test_mode = true`).
-  - Criado painel operacional `KiesseClientBookingPanel` (`src/components/agents/kiesse-client-booking-panel.tsx`) montado em `src/app/(dashboard)/agents/page.tsx` no perfil **Kiesse Clientes** (Área de testes e Configuração), com preparação, dupla confirmação válida por 3 minutos, consulta de estado de aprovação/pagamento Multicaixa e estado do pipeline.
-  - Validação completa no ramo `kiesse/client-booking-pilot`: `npx tsc --noEmit` (0 erros), ESLint (0 erros), Vitest (**186/186** ficheiros, **2079/2079** testes, incluindo a nova suite `src/lib/kiesse/client-booking.test.ts`) e `next build` (**60/60** páginas compiladas com sucesso). A PR #13 foi posteriormente integrada em `main` após aprovação (secção 5.3).
-- **Multicaixa / ProxyPay — estado real do ambiente sandbox:**
-  - Inspeccionada a configuração `g_proxypay_*` na Mbanji: o gateway está ligado apenas em **produção** (`g_proxypay_sandbox` desactivado e `g_proxypay_sandbox_api_key` vazio). Por segurança, **nenhuma referência ou cobrança real foi executada**. O teste de emissão de referência Multicaixa com valor positivo em sandbox fica dependente da configuração de um token de API ProxyPay Sandbox num ambiente/contexto isolado, sem alterar o gateway de produção.
-- **Invariantes preservados:** canal de produção Kiesse Clientes (+244 976 098 501) intacto, zero mensagens WhatsApp enviadas pelo CRM e nenhuma reserva real ou pagamento alterado.
-
-### 5.3 Publicação em piloto — merge da PR #13 e deploy (19/12/2026, 13:35 WAT)
-
-- **Merge:** a [PR #13](https://github.com/hjmiguel/wacrm/pull/13) foi integrada em `main` no commit [`a1b12c77`](https://github.com/hjmiguel/wacrm/commit/a1b12c774bca757e7998f8d9d47990e37c1a3b3e), após aprovação.
-- **Configuração (apenas piloto):** adicionadas as variáveis `KIESSE_CRM_CLIENT_BOOKING_*` nos dois servidores (CRM: 6 variáveis, 30 → 36; Mbanji: 5 variáveis, 96 → 101), com `KIESSE_CRM_CLIENT_BOOKING_ENABLED=true` e allowlist restrita ao número piloto. Cópias de segurança `.env.bak-20261219-client-booking` guardadas em ambos. Na Mbanji foram executados `config:clear` e `route:clear`. Valores secretos e número do piloto mantidos apenas em configuração segura.
-- **Deploy automático em `crm.mbanji.ao` (Hostinger):** build `01a28e4c` iniciado às 13:34:38 WAT a partir de `main`, com checkout do commit `a1b12c7`; publicação concluída e `current` trocado para a nova versão às 13:35:35 WAT; aplicação reiniciada e deploy concluído às 13:35:40 WAT (1 min 00 s). Os processos `next-server` activos (iniciados às 13:35:42 e 13:36:29 WAT) correm a partir da versão `01a28e4c` e têm as 6 variáveis `KIESSE_CRM_CLIENT_BOOKING_*` carregadas (`ENABLED=true`, número piloto correspondente). A rota `/api/ai/kiesse-client-bookings` existe no build publicado e não existia na versão anterior.
-- **Envio WhatsApp pelo CRM:** nenhum envio automático activado. A PR #13 apenas acrescenta a biblioteca, a rota de API autenticada e o painel da Kiesse Clientes (5 ficheiros), sem qualquer caminho de envio; o painel indica explicitamente que o CRM não envia WhatsApp nem emite referências. Os dois canais WhatsApp actuais mantêm-se inalterados.
-- **Verificações live (13:36–13:39 WAT):**
-
-| Verificação | Resultado |
-|---|---|
-| `https://crm.mbanji.ao/` | `HTTP 307` → `/dashboard` → `HTTP 307` → `/login` (`HTTP 200`) |
-| `https://crm.mbanji.ao/api/health` | `HTTP 200` (`status: ok`, `database: ok`) |
-| `GET https://crm.mbanji.ao/api/ai/kiesse-client-bookings` sem sessão | `HTTP 401` (`Não autorizado`) |
-| `https://mbanji.ao/` | `HTTP 200` |
-| Receptor Mbanji — HMAC inválido | `HTTP 401` `invalid_signature` |
-| Receptor Mbanji — timestamp expirado (−300 s) | `HTTP 401` `invalid_signature` |
-| Receptor Mbanji — telefone fora do piloto | `HTTP 422` `not_allowed` |
-| Receptor Mbanji — `execute` sem `confirmed: true` | `HTTP 422` `confirmation_required` |
-| Receptor Mbanji — `prepare` na oferta em rascunho #133 | `HTTP 200` `not_eligible` |
-| Receptor Mbanji — `payment_status` #1000085 e #1000087 | `HTTP 200` `not_eligible` (ver nota) |
-| Receptor Mbanji — `payment_status` #1000084 (reserva do cliente piloto) | `HTTP 200` `found`, `approval: pending`, `payment: unpaid`, `has_reference: false` |
-| Receptor Mbanji — `payment_status` #1000045 (reserva do cliente piloto) | `HTTP 200` `found`, `approval: approved`, `payment: unpaid`, `has_reference: false` |
-
-Os pedidos assinados foram gerados no próprio servidor, lendo o segredo directamente da configuração sem o expor.
-
-**Nota sobre #1000085 e #1000087:** são reservas internas de teste da validação P0 (cliente distinto do piloto, sem telefone de cliente), pelo que o isolamento de propriedade do receptor as rejeita correctamente com `not_eligible`. A leitura autenticada ponta-a-ponta de `payment_status` foi confirmada com reservas existentes do cliente piloto (#1000084 e #1000045), ambas com `has_reference: false`. Numa repetição da bateria dentro do mesmo minuto, o limite `throttle:10,1` do endpoint devolveu `HTTP 429`, confirmando a limitação de pedidos.
-
-- **Sem efeitos de escrita:** tabela `kiesse_crm_booking_idempotency` com 0 linhas; nenhuma reserva criada desde as 13:30 WAT; `bc_booking_payments` inalterada (15 linhas); fila `jobs` vazia. Nenhuma reserva `execute` foi executada, nenhuma referência Multicaixa gerada e nenhuma mensagem WhatsApp enviada.
-- **Pendente:** teste de emissão de referência Multicaixa com valor positivo em sandbox (depende de token ProxyPay Sandbox isolado); exercício dos botões do painel da Kiesse Clientes com sessão de administrador; sincronização efectiva do pipeline de clientes após uma reserva real do piloto.
-
-### 5.4 Validação P0.1 e P0.2 (19/12/2026, 14:15 WAT)
-
-Execução controlada da auditoria operacional **P0.1**, das validações de segurança, sincronização de pipelines e ensaio de reversão de **P0.2**, e confirmação do estado bloqueado de **P0.3** — sem criar reservas em anúncios de parceiros reais, sem enviar e-mails ou mensagens WhatsApp a terceiros e sem qualquer chamada financeira ao ProxyPay em produção.
-
-- **Auditoria operacional P0.1 (Gate cumprido):**
-  - **Saúde e versões:** `crm.mbanji.ao` (`/api/health` HTTP 200 `{"status":"ok","version":"0.8.0","checks":{"database":"ok"}}`, `/` HTTP 200, build Hostinger `01a28e4c`, commit `a1b12c77`, Supabase migrations até `071_kiesse_native_mirror`); `mbanji.ao` (HTTP 200, PHP 8.3.38, Laravel 12.25.0, `APP_ENV=production`, `APP_DEBUG=0`, migrations até `#121`, fila `jobs=0`, 4 `failed_jobs` antigos de Novembro/2026).
-  - **Workspace e perfis CRM:** workspace empresarial Mbanji com moeda `AOA`, motor IA `deepseek-flash` (`is_active=false`, `auto_reply_enabled=false`), 2 perfis independentes (`clientes` 501 e `parceiros` 050 em modo `test`) e 2 `kiesse_mirror_accounts` activos (91 recibos em `kiesse_mirror_receipts`).
-  - **Exclusividade de emissor:** `whatsapp_config` com **0 registos** no workspace Mbanji (nenhum segundo emissor WhatsApp activo no CRM); 2 automações inactivas (`is_active=false`), 2 fluxos em `draft` (`execution_count=0`), 0 broadcasts e 0 webhooks externos.
-  - **Canais Meta e templates (consulta live à Graph API v22.0):**
-    - Canal **501** (`phone_number_id: 1257422020797773`, `+244 976 098 501`, nome verificado `Mbanji`): `CONNECTED`, qualidade `GREEN`.
-    - Canal **050** (`phone_number_id: 1421467607726047`, WABA `1540446234601654`, `+244 931 795 050`, nome verificado `Kiesse Parceiros`): `CONNECTED`, qualidade `GREEN`.
-    - Template `kiesse_partner_new_booking` (`1521878771006772`, categoria `UTILITY`, idioma `pt_PT`): confirmado como **`APPROVED`** na Meta (anteriormente pendente).
-  - **Outbox e workers Mbanji:** `kiesse_crm_mirror_outbox` com **247/247 entregues** (0 falhas, 0 pendentes); `kiesse_crm_booking_idempotency` com 0 linhas; workers activos via cron Hostinger (`partner-worker.php`, `artisan queue:work --queue=default`, `booking-pilot-sync.php`).
-  - **Backups:** snapshots JSON pré-P0.2 guardados (Supabase + Mbanji) e backup `.env.bak-20261219-p02-rollback` na Mbanji.
-
-- **Validação controlada P0.2 (API, protecções, pipelines e reversão):**
-  - **Sessão do piloto (`kiesse_partner_whatsapp_auth`):** confirmada como expirada (`authenticated_until: 2026-12-19 09:03:04 UTC`, `day_count=5`). O teste live em `POST /api/kiesse/crm/business/decision` (`prepare` em `#1000085`) devolveu `HTTP 200 {"result":{"state":"authentication_required"}}`, comprovando que a autenticação não é contornada nem forjada.
-  - **Controlos da API `client-booking`:** oferta em rascunho `#133` → `not_eligible`; montante `0` → `HTTP 422 invalid_args`; propriedade cruzada `payment_status` em `#1000085` → `not_eligible`; leitura autenticada `payment_status` em `#1000084` (`pending`/`unpaid`, `has_reference: false`) e `#1000045` (`approved`/`unpaid`, `has_reference: false`) → `HTTP 200 found`; verificação isolada em memória da protecção anti-auto-reserva `isSelfBooking()` confirmada (`true` para oferta do próprio parceiro, `false` para terceiro).
-  - **Sincronização efectiva dos dois pipelines (`sync_kiesse_booking` em Supabase live, transacção `BEGIN ... ROLLBACK`):** **16/16 verificações aprovadas** para `clientes` (`Kiesse Clientes — Reservas`) e `parceiros` (`Kiesse Parceiros — Operações`) com `p_test_mode=true`: criação sincronizada em `pending`, replay idempotente (`duplicate`, exacto 1 cartão por pipeline), transições `pending → approved` e `rejected`, rejeição de revisão antiga (`stale`) sem regressão de estágio, e rejeição (`invalid booking snapshot`) dos 4 estados inconsistentes (`has_reference=true` em `pending` ou `rejected`; `payment=paid` em `pending` ou com `amount_minor=0`).
-  - **Ensaio de reversão segura:** desactivação temporária de `KIESSE_CRM_CLIENT_BOOKING_ENABLED=false` + `config:clear` → endpoint devolveu imediatamente `HTTP 503 {"state":"disabled"}` enquanto `mbanji.ao` manteve `HTTP 200` e `crm.mbanji.ao/api/health` manteve `HTTP 200`; restauro imediato para `true` devolveu o piloto a `HTTP 200 found` com `kiesse_crm_booking_idempotency=0`.
-  - **Pendente em P0.2:** reautenticação normal do piloto no WhatsApp (`050`) para exercitar interactivamente os botões no painel **Kiesse Parceiros** e no WhatsApp; cenário isolado fora do catálogo público com cliente e parceiro distintos e total positivo em AOA para exercitar criação ponta-a-ponta no painel **Kiesse Clientes**.
-
-- **Confirmação P0.3 (bloqueado sem cobrança real):** `g_proxypay_enable=1` (produção, entidade `11367`), `g_proxypay_sandbox` vazio e `g_proxypay_sandbox_api_key` vazio — P0.3 mantém-se bloqueado até existir token ProxyPay Sandbox isolado.
-
-### 5.5 Validação P0.3 — Multicaixa em ProxyPay Sandbox (19/12/2026, 14:54 WAT)
-
-Execução completa e isolada da bateria **P0.3** contra a API **ProxyPay Sandbox** (`https://api.sandbox.proxypay.co.ao`, entidade temporária `30037`), mantendo o checkout de produção na Mbanji (`11367`) 100% intocado, sem enviar e-mails ou mensagens WhatsApp e sem gravar dados de teste em produção:
-
-- **Isolamento e salvaguardas:** teste executado com subclasse em memória de `ProxyPayGateway` (sem alterar `core_settings` na Mbanji), `Event::fake()`, `Mail::fake()`, `Queue::fake()`, `callback_url` não produtivo (`example.invalid`) e transacção `DB::beginTransaction() ... DB::rollBack()`. Backup pré-P0.3 registado antes da execução.
-- **Guardas pré-emissão (8/8 aprovados, 0 chamadas HTTP ao ProxyPay):** bloqueio confirmado antes de contactar o gateway nos estados `pending`, `rejected` e `expired` (`DomainException: Availability must be approved before payment.`), montantes `0` e `-500` AOA (`RuntimeException`), reservas em estado `paid` ou `cancelled` e auto-reserva (`vendor_id === customer_id`).
-- **Emissão real em ProxyPay Sandbox com valor positivo:** após aprovação explícita do parceiro e montante positivo (`15.000,00 AOA`), o gateway executou 2 chamadas (`POST /reference_ids` e `PUT /references/423331819`) e devolveu entidade `30037`, referência de 9 dígitos `423331819`, validade `21/12/2026 14:54 WAT`, `booking.status=unpaid`, `payment.status=draft` e `kiesse_proxy_attempt=created`.
-- **Idempotência na emissão:** segunda invocação de `process()` sobre a mesma reserva devolveu a referência válida existente `423331819` com `0` chamadas HTTP adicionais e exacto `1` registo lógico em `bc_booking_payments`.
-- **Simulação de pagamento confirmado (ProxyPay Sandbox API):** `POST /payments` (`HTTP 200`) para `reference_id=423331819` e `amount=15000.00`; pagamento confirmado em `GET /payments` (`HTTP 200`, `payment_id=878200000025`, entidade `30037`, `19/12/2026 14:54:33 WAT`) e encerrado/limpo via `DELETE /payments/878200000025` (`HTTP 204`).
-- **Validação de callback (`ProxyPayGateway::callbackPayment`):** assinatura `X-Signature` inválida → `HTTP 401` (`Invalid signature`); entidade divergente (`11367` vs `30037`) → `HTTP 400` (`Entity mismatch`); montante divergente (`14.999,00` vs `15.000,00`) → `HTTP 400` (`Amount mismatch`), mantendo a reserva `unpaid`; callback válido assinado → `HTTP 200` (`processed`), transição única para `booking.status=paid`, `paid=15000.00`, `payment.status=completed`; replay idêntico → `HTTP 200` (`already processed`), mantendo `paid=15000.00` e `1` pagamento lógico.
-- **Sincronização nos dois pipelines do CRM (`sync_kiesse_booking` em Supabase live, `p_test_mode=true`, `amount_minor=1500000`, `BEGIN ... ROLLBACK`):** bloqueio confirmado de `has_reference=true` em `pending` e `paid` com `amount_minor=0`; pipeline **Kiesse Clientes — Reservas** transitou `pending` (`Aguarda confirmação do parceiro`) → `approved+ref` (`Aprovada — aguarda pagamento`) → `paid` (`Paga — reserva confirmada`) → replay `duplicate` (`1` cartão); pipeline **Kiesse Parceiros — Operações** transitou `Aguarda decisão` → `Disponibilidade aprovada` → replay `duplicate` (`1` cartão).
-- **Integridade pós-teste confirmada:** `g_proxypay_enable=1`, `g_proxypay_entity_id=11367`, `g_proxypay_sandbox` vazio e `g_proxypay_sandbox_api_key` vazio inalterados; `bc_bookings=106`, `bc_booking_payments=15`, `kiesse_crm_booking_idempotency=0`, `jobs=0`; `https://mbanji.ao/` e `https://crm.mbanji.ao/api/health` (`v0.8.0`) em `HTTP 200`. Zero cobranças reais e zero notificações a terceiros.
-
-### 5.8 P1 — Fluxos, automações, templates e atendimento humano em rascunho (19/12/2026, 15:15 WAT)
-
-Configuração da **P1** no workspace Mbanji do CRM, pedida a 19/12 às 15:12 WAT, mantendo tudo em rascunho/inactivo, sem alterar código, deploy ou `.env` de `mbanji.ao` e `crm.mbanji.ao`, sem tocar no ProxyPay e sem enviar mensagens. Backup pré-P1 das tabelas do workspace guardado antes de qualquer escrita.
-
-**Fluxos nativos (`flows` / `flow_nodes`) — 4 novos, todos `status='draft'`, gatilho `manual` (não arrancam por mensagens recebidas):**
-
-| Fluxo | Nós | Conteúdo |
-|---|---|---|
-| Kiesse Clientes — Boas-vindas e Triagem | 8 | Etiqueta `Kiesse Clientes`; boas-vindas formais; botões *Pesquisar e reservar* / *Consultar reserva* / *Atendimento humano*; encaminhamento (`handoff`) ao agente IA Kiesse Clientes. |
-| Kiesse Clientes — Descoberta, Pedido de Reserva e Pagamento | 23 | Recolha de destino, datas e hóspedes; lista de continuação (ver opções / já escolhi / corrigir / atendimento humano); dupla confirmação explícita antes do pedido; espera pelo parceiro; decisão interna em modo sombra; resumo + referência Multicaixa só após aprovação; pagamento confirmado; recusa/expiração com alternativas e sem cobrança. |
-| Kiesse Parceiros — Boas-vindas e Autenticação | 11 | Etiqueta `Kiesse Parceiros`; boas-vindas; verificação de sessão (variável `sessao_valida`); pedido de e-mail e autenticação pelo percurso nativo Mbanji (OTP nunca guardado no CRM); menu só depois de confirmado (pedidos, disponibilidade/preços, receitas, atendimento humano); encaminhamento ao agente IA Kiesse Parceiros. |
-| Kiesse Parceiros — Aprovação/Recusa de Reserva e Operação | 14 | Alerta de novo pedido; detalhes; aprovar com dupla confirmação; recusa com motivo e confirmação; aviso de pagamento confirmado; atendimento humano. |
-
-Os 2 fluxos anteriores da Fase 4 (*Kiesse Clientes — Triagem e reservas* e *Kiesse Parceiros — Autenticação e operações*) foram mantidos sem alterações, também em rascunho.
-
-**Automações nativas (`automations` / `automation_steps`) — 6 novas, todas `is_active=false`, gatilho `tag_added`, sem passos de envio (`send_message`/`send_template`) para não duplicar notificações da Mbanji:**
-
-| Automação | Gatilho (etiqueta) | Passos | Pipeline / estágio de referência |
-|---|---|---|---|
-| Kiesse — Nova reserva pendente (alerta parceiro) | `Aprovação Pendente` | Condição `SLA Alerta` presente → remover `SLA Alerta`. Alerta preparado: `kiesse_partner_new_booking`. | Clientes: *Aguarda confirmação do parceiro*; Parceiros: *Aguarda decisão* |
-| Kiesse — Reserva aprovada (resumo e referência Multicaixa) | `Aguarda Multicaixa` | Remover `Aprovação Pendente` e `SLA Alerta`. Envio preparado: resumo + referência (base `kiesse_availability_customer_approved`). | Clientes: *Aprovada — aguarda pagamento*; Parceiros: *Disponibilidade aprovada* |
-| Kiesse — Alerta SLA aprovação parceiro | `Aprovação Pendente` | Esperar 12 h (prazo a confirmar) → se ainda `Aprovação Pendente`, aplicar `SLA Alerta`. Lembrete preparado: `kiesse_availability_partner_reminder`. | Clientes: *Aguarda confirmação do parceiro*; Parceiros: *Aguarda decisão* |
-| Kiesse — Pagamento Multicaixa confirmado | `Pago` | Remover `Aguarda Multicaixa`, `Aprovação Pendente`, `SLA Alerta`. Confirmações preparadas: `payment_confirmed` (cliente) e `host_payment_confirmed` (parceiro). | Clientes: *Paga — reserva confirmada* |
-| Kiesse — Reserva recusada ou expirada | `Recusada/Expirada` | Remover `Aprovação Pendente`, `Aguarda Multicaixa`, `SLA Alerta`. Resposta preparada: `kiesse_availability_customer_rejected` / `kiesse_availability_customer_expired`. | Clientes: *Recusada ou expirada*; Parceiros: *Disponibilidade recusada* |
-| Kiesse — Escalonamento para atendimento humano | `Atendimento humano` | Aplicar `Prioridade Humana`; atribuir a conversa ao administrador do workspace (único membro). | Parceiros: *Atendimento humano / resolvido* |
-
-As 2 automações anteriores de triagem continuam inactivas e inalteradas. Os IDs reais dos pipelines e estágios estão registados na descrição de cada automação.
-
-**Templates Meta (leitura na Graph API v22.0 → registo local em `message_templates`):** WABA Clientes com 39 templates (38 aprovados, 1 rejeitado — `events_week_item`); WABA Parceiros com 1 template, `kiesse_partner_new_booking` (aprovado, UTILITY, pt_PT). Registados no workspace Mbanji os 39 aprovados (27 Utility pt_PT, 1 Utility en_US, 10 Marketing pt_PT, 1 Authentication pt_PT), com o mesmo mapeamento de campos da rota de sincronização do CRM. `whatsapp_config` permaneceu com 0 linhas.
-
-Templates adicionais recomendados para P2/P3 (ainda não existem na Meta): resumo + referência Multicaixa ao cliente com entidade, referência, montante e prazo (o aprovado `kiesse_availability_customer_approved` só indica link de pagamento); lembrete/expiração ao parceiro na WABA Parceiros (`kiesse_availability_partner_reminder` e `kiesse_availability_partner_expired` estão apenas na WABA Clientes); aviso ao parceiro de pagamento confirmado na WABA Parceiros. Atenção: `host_booking_created` (WABA Clientes) afirma que a referência Multicaixa é enviada na criação da reserva, o que contraria a regra de aprovação obrigatória — não usar no novo fluxo.
-
-**Atendimento humano / caixa de entrada:**
-- Etiquetas: 8 novas (`Kiesse Clientes`, `Kiesse Parceiros`, `Aprovação Pendente`, `Aguarda Multicaixa`, `Pago`, `Recusada/Expirada`, `SLA Alerta`, `Prioridade Humana`), total 11 com as 3 existentes (`Clientes 501`, `Parceiros 050`, `Atendimento humano`).
-- Respostas rápidas: 11 novas, formais, em português, total 14 com as 3 existentes. Contactos de apoio indicados: `comercial@mbanji.ao` e `+244 976 098 504`.
-- Não existem tabelas nativas de departamentos, filas ou SLA; o prazo de resposta do workspace (`reply_target_minutes=5`) não foi alterado. As 4 conversas do workspace continuam com `ai_autoreply_disabled=true`.
-
-**Validação (19/12, 15:18 WAT):**
-- Validador do próprio CRM (`validateFlowForActivation`, código de `main` `a1b12c77`): 6/6 fluxos com 0 erros e 0 avisos.
-- Validadores `validateTriggerForActivation` + `validateStepsForActivation`: 8/8 automações com 0 problemas; ramos `yes` das condições correctamente ligados.
-- Integridade referencial: 0 referências a etiquetas inexistentes (fluxos, passos e gatilhos), 0 passos órfãos, agente atribuído é membro do workspace.
-- 0 fluxos fora de rascunho; 0 automações activas; `flow_runs=0`, `automation_logs=0`, `automation_pending_executions=0`, `broadcasts=0`, `webhook_endpoints=0`.
-- `whatsapp_config` no workspace Mbanji: 0 linhas. Conversas, negócios, pipelines, estágios, projecções e configuração IA iguais ao backup pré-P1.
-- `https://mbanji.ao/`, `https://crm.mbanji.ao/api/health` e `https://crm.mbanji.ao/login` em `HTTP 200`. Zero mensagens enviadas.
-
-**Lacunas de código identificadas (não alteradas; requerem decisão antes da P3):**
-1. As automações nativas não têm gatilho por mudança de estágio/negócio nem por eventos de reserva; os eventos `booking.*` / `payment.*` só chegam aos pipelines via `sync_kiesse_booking`. Na P1, as automações usam `tag_added`, pelo que alguém (fluxo, operador ou integração futura) tem de aplicar a etiqueta correspondente.
-2. Não há gatilho temporal periódico efectivo para lembretes (`time_based` existe no editor, mas o cron só retoma esperas); o SLA foi modelado com `wait` após `tag_added`.
-3. A sincronização de templates do CRM lê credenciais de `whatsapp_config`; com o workspace sem ligação directa, a sincronização pelo painel não funciona e o catálogo local não distingue a WABA de origem.
-4. Não há filas/departamentos nativos; a atribuição humana é por agente e a pausa da IA depende de `ai_autoreply_disabled` por conversa.
-5. Os fluxos nativos não conseguem chamar a API de reservas da Mbanji (o tipo `http_fetch` existe na base de dados mas não é suportado pelo validador/motor); a pesquisa, criação e pagamento continuam no agente IA/painel.
-
-### 5.9 P1.V.0 — Inventário read-only e P1.V.1 — Desenho técnico do visualizador (19/12/2026, 19:35–19:38 WAT)
-
-**Natureza:** inspecção **100% só de leitura** da `mbanji.ao` (código, configuração não secreta, esquema e contagens) e do receptor do CRM, mais consulta da documentação oficial Meta. Não foram alterados ficheiros, rotas, configuração, `.env` ou base de dados; não houve envios WhatsApp nem chamadas ao ProxyPay. Nenhum valor secreto foi lido ou registado. O visualizador continua **não desenvolvido e não publicado** (`GET /kiesse/cotacao/…` devolve `404`).
-
-#### 5.9.1 Inventário P1.V.0
-
-**Código nativo relevante (`modules/Whatsapp/`)**
-
-| Área | Ficheiros | Observação |
-|---|---|---|
-| Cliente Meta | `Core/WhatsappClient.php` | `API_VERSION = 'v26.0'` (Graph API); fábrica `forChannel('clients'|'partners')`; métodos `sendOfferCarousel`, `sendOfferUrlButton` (interactive `cta_url`), `sendClientReviewButtons`, `sendPartnerButtons` (até 3 respostas), `sendInteractiveList` (até 10 linhas), `sendImage` |
-| Carrossel de ofertas | `Services/Offers/OfferCarousel.php` | Construído e interpretado só para o piloto; ids `koffer\|<details|reserve|photos|site>\|<categoria>\|<id>` |
-| Fotos/lista (apresentação anterior) | `Services/Offers/OfferImageSender.php` | Envia imagens com legenda e lista interactiva quando não há carrossel |
-| Conversão de URLs | `Services/ClientLinkButtons.php` | Extrai URLs do texto e converte em botões (nonce em cache 24 h, cifrado, ligado ao telefone) |
-| Revisão antes de reservar | `Services/ClientBookingReview.php` | Resumo com cotação oficial e botões `kreview:confirm|change|cancel` (nonce, 15 min, uso único) |
-| Adapters | `Services/Offers/{Space,Hotel,Tour,Event,Boat,Car}OfferAdapter.php` (+ `VisaOfferAdapter` fora do âmbito) | Contrato `OfferAdapterInterface`: `search`, `getDetail`, `checkAvailability`, `createBooking` |
-| Cálculo oficial | `Services/Offers/BookingCoreBridge.php` | Executa o `addToCart` oficial do Booking Core; modo `quote()` sem gravação; `withExpectedTotal()` rejeita `KIESSE_PRICE_CHANGED`; bloqueio `KIESSE_SELF_BOOKING` |
-| Reserva via CRM | `Services/CrmClientBookingService.php`, `Controllers/CrmBusinessClientBookingController.php` | `prepare`/`execute`/`payment_status`, ticket cifrado de 180 s, idempotência persistente em `kiesse_crm_booking_idempotency` |
-| Identidade | `Services/Auth/IdentityService.php` | `userForPhone()`; sessão `whatsapp_sessions.identity_confirmed_user_id/identity_confirmed_at` |
-| Espelho CRM | `Services/Crm/KiesseMessageMirror.php`, `app/Console/Commands/KiesseMirrorFlush.php` | Outbox `kiesse_crm_mirror_outbox`; entrega a cada minuto |
-| Rotas | `Routes/web.php`, `Routes/api.php` | Web: `/kiesse/access`, `/kiesse/magic/{token}` (assinado). API: `/api/kiesse/crm/reply`, `…/business/read`, `…/business/decision`, `…/business/client-booking`. Não existe rota de cotação |
-| Orquestração | `Services/AgentTools.php`, `Services/AgentService.php`, `Controllers/WebhookController.php` | Pontos onde o carrossel, a galeria e os botões são enviados e onde os postbacks são lidos |
-
-Alterações recentes no servidor (hora do servidor convertida para WAT): os seis modelos de categoria, `BookingCoreBridge` e `ClientBookingReview` às 18:31; `OfferCarousel` e `AgentTools` às 18:48; `WhatsappClient` às 18:51; `WebhookController` às 19:01; `AgentService` e `ClientLinkButtons` às 19:05. A `mbanji.ao` não está sob controlo de versões Git, pelo que a reconciliação com o GitHub só pode ser feita por comparação de ficheiros/cópias; fica registada como limitação.
-
-**Versão Meta:** envio de mensagens e carrosséis pela Graph API **v26.0**.
-
-**Flags e activações não secretas**
-
-| Nome | Valor observado | Nota |
-|---|---|---|
-| `KIESSE_CRM_BRAIN_ENABLED` | `true` | |
-| `KIESSE_CRM_BUSINESS_ENABLED` | `true` | |
-| `KIESSE_CRM_CLIENT_BOOKING_ENABLED` | `true` | piloto |
-| `KIESSE_CRM_DECISION_ENABLED` | `true` | piloto |
-| `KIESSE_MIRROR_ENABLED` | `true` | espelho |
-| `KIESSE_PARTNER_PILOT_ENABLED` | `true` | |
-| `KIESSE_PARTNER_RESERVATIONS_ENABLED` | `true` | |
-| `KIESSE_LLM_PROVIDER` / `KIESSE_LLM_MODEL` / `KIESSE_LLM_TIMEOUT` | `deepseek` / `deepseek-flash` / `60` | |
-| `WHATSAPP_NEW_USER_ALERT_ENABLED` | `false` | |
-| `KIESSE_QUOTE_VIEWER_ENABLED` | **não existe** | a criar em P1.V.1, `false` por omissão |
-| Ficheiro `storage/app/kiesse-carousel-pilot.enabled` | presente | activa o carrossel de ofertas só para o piloto |
-| Ficheiro `storage/app/kiesse-client-review.enabled` | presente | activa revisão, navegação fotos/site e conversão de URLs só para o piloto |
-
-O piloto está fixado no código (`OfferCarousel::isPilot`), não numa allowlist configurável. Não foram impressos identificadores, telefones, tokens ou segredos.
-
-**Apresentação actual (piloto, canal Clientes)**
-- **Carrossel de resultados:** `interactive.type = carousel`, cartões `type: button` com **2 botões quick_reply** («Ver detalhes», «Pedir reserva»). Entre 2 e 6 cartões; exige foto HTTPS, título e preço positivo; corpo do cartão «título / localização / Desde X Kz» até 160 caracteres. Com menos de 2 ofertas válidas mantém a apresentação anterior (imagens + lista interactiva). Deduplicação por evento de entrada em cache (24 h).
-- **Oferta única:** foto no topo com botões de resposta «Ver fotos», «Ver detalhes» (ou «Ver opções» se houver outros links) e «Pedir reserva».
-- **«Ver fotos»:** galeria via `getGallery(true)` (foto principal + coluna `gallery`), até 6 imagens, em carrossel quick_reply; com 1 imagem usa botões com cabeçalho de imagem.
-- **«Ver detalhes» / links no texto:** `ClientLinkButtons` — 1 URL → interactive `cta_url`; 2–3 URLs → botões de resposta que depois mostram o `cta_url`; 4 ou mais → lista interactiva paginada (8 por página). URLs inválidas ou internas são bloqueadas.
-- **Pedir reserva:** revisão com cotação oficial (`BookingCoreBridge::quote`) e botões Confirmar/Alterar/Cancelar; disponibilidade «por confirmar pelo parceiro».
-- **Espelho:** o carrossel é registado no CRM apenas pelo texto do corpo (sem cartões nem botões).
-
-**Os seis adapters reais**
-
-Cálculo oficial comum: `adapter->createBooking()` → `BookingCoreBridge` → `addToCart` do módulo; em modo cotação (`kiesse_quote_only`, atributo interno do pedido) os seis modelos devolvem `total` e `subtotal` (`total_before_fees`) **antes de gravar**; taxas = `total − subtotal`; valores em AOA. Fotos: `image_id` + `gallery` (CSV), lidas por `BaseModel::getGallery()`.
-
-| Categoria | Adapter / tabela | Pesquisa e disponibilidade | Campos específicos | Publicados (com galeria) |
-|---|---|---|---|---|
-| Alojamentos (`space`) | `SpaceOfferAdapter` / `bc_spaces` | `Space::search`; só `default_state = 1`; `isAvailableInRanges(início, fim)` | intervalo de datas, adultos/crianças, `max_guests` | 93 (93) |
-| Hotéis (`hotel`) | `HotelOfferAdapter` / `bc_hotels` | `Hotel::search`; `getRoomsAvailability` por quarto e unidades | **exige `room_id`**; `rooms[]` com `number_selected`; até 12 quartos no detalhe | 19 (19) |
-| Tours (`tour`) | `TourOfferAdapter` / `bc_tours` | `Tour::search`; `isAvailableInRanges(dia)` | dia único; `guests`; preço por data | 35 (35) |
-| Eventos (`event`) | `EventOfferAdapter` / `bc_events` | `Event::search`; próxima sessão com lugares (`bc_event_dates` ou `event_date`), descontando reservas `unpaid` | o cliente não escolhe data; bilhetes por tipo ou horário; sem capacidade global | 15 (15) |
-| Barcos (`boat`) | `BoatOfferAdapter` / `bc_boats` | `Boat::search`; `isAvailableInRanges(início, fim, tipo, horas, unidades)` | **exige hora de início e duração** (horas ou dias); preço por hora/dia | 55 (55) |
-| Rent-a-Car (`car`) | `CarOfferAdapter` / `bc_cars` | `Car::search`; `isAvailableInRanges(início, fim, unidades)` | intervalo, quantidade; **suportado no WhatsApp, mas não no `CrmClientBookingService`** | 77 (67) |
-
-**Criação do pedido:** no WhatsApp, `AgentTools` → `withExpectedTotal(total cotado)` → `criarPreReserva` → adapter → `BookingCoreBridge`. No CRM, `CrmClientBookingService::prepare/execute`. Em ambos, serviços com aprovação ficam `draft` + pedido de aprovação ao parceiro, sem pagamento antes da aprovação; a auto-reserva é bloqueada dentro da transacção.
-**Outbox e receptor CRM**
-- `kiesse_crm_mirror_outbox`: `id`, `event_key` (SHA-256 único), `payload_encrypted`, `attempts`, `available_at`, `claim_token`, `claimed_until`, `delivered_at`, `failed_at`, `last_http_status`, timestamps. 447 registos, todos entregues, 0 falhados, 0 pendentes; o payload é apagado após entrega (fica só o recibo de deduplicação).
-- Contrato actual: apenas `event_type = message` (canal, wamid, telefone, direcção, texto, data, `ai_generated`) e `event_type = status`. Assinatura HMAC `kiesse-native-mirror-v1`.
-- Receptor `POST /api/kiesse/mirror` (`hjmiguel/wacrm`): aceita só `message` e `status`; qualquer outro tipo devolve `422 invalid_event`, que o emissor marca como falha definitiva.
-- Existe `POST /api/kiesse/bookings/sync` (snapshot de reserva: `booking_id`, `role`, `revision`, `approval`, `payment`, `amount_minor`, `has_reference`; upsert por `booking_id`+papel), mas **não foi encontrado emissor na `mbanji.ao`** nem variáveis `KIESSE_BOOKING_SYNC_*` no `.env` da `mbanji.ao`.
-- Conclusão: `quote_viewed`, `quote_expired` e `booking_requested` **não cabem no contrato actual**; exigem extensão versionada (novo `event_type` aceite pelo receptor) ou endpoint próprio. Não devem ser enviados como mensagens de texto, para não poluir a caixa de entrada.
-
-**Contrato Meta — carrossel de mídia com CTA URL** (documentação oficial Cloud API)
-- `interactive.type = carousel`; **2 a 10 cartões**; corpo principal obrigatório (máx. 1024); sem cabeçalho, rodapé ou botões na mensagem principal.
-- Cada cartão: `card_index` a partir de 0; cabeçalho obrigatório de imagem ou vídeo; corpo opcional (máx. 160 caracteres, até 2 quebras de linha).
-- Cada cartão tem **um botão URL** (`type: "cta_url"`, `action.name = "cta_url"`, `parameters.display_text` máx. 20, `parameters.url`) **ou** um ou mais quick_reply; o tipo e número de botões têm de ser iguais em todos os cartões. Não é possível misturar CTA URL e quick_reply no mesmo carrossel — «Ver opção» substitui «Ver detalhes»/«Pedir reserva» no cartão; essas acções passam para a página.
-- O URL abre no navegador predefinido do dispositivo.
-- **Uma opção isolada:** o carrossel exige pelo menos 2 cartões; usar mensagem `interactive` `cta_url` (corpo máx. 1024, `display_text` máx. 20, cabeçalho de imagem opcional), já suportada por `sendOfferUrlButton`.
-
-#### 5.9.2 Desenho técnico P1.V.1 (proposta para aprovação; nada implementado)
-
-**Tabela proposta `kiesse_quote_tokens` (MySQL)**
-
-| Coluna | Tipo | Regra |
-|---|---|---|
-| `id` | BIGINT UNSIGNED PK | |
-| `quote_id` | CHAR(36) UNIQUE | UUID público de correlação (nunca no URL) |
-| `token_hash` | CHAR(64) UNIQUE | SHA-256 do token; o token em claro (32 bytes aleatórios, base64url) só existe no URL enviado |
-| `category` | VARCHAR(16) | `space|hotel|tour|event|boat|car` |
-| `object_id` | BIGINT UNSIGNED | ID da oferta |
-| `object_revision` | VARCHAR(64) | `updated_at`/hash da oferta no momento da emissão |
-| `channel` | VARCHAR(16) | `clients` (Parceiros fora do âmbito inicial) |
-| `contact_hash` | CHAR(64) | HMAC do telefone normalizado; sem PII em claro nem no URL |
-| `user_id` | BIGINT UNSIGNED NULL | utilizador identificado, se já autenticado |
-| `search_params_json` | JSON | datas/horas, ocupação, quarto, unidades, duração |
-| `price_snapshot_json` | JSON | `subtotal`, `taxas`, `total`, `currency = AOA`, `quoted_at`, origem `BookingCoreBridge::quote` |
-| `status` | ENUM | `active|expired|revoked|converted` |
-| `booking_id` | BIGINT UNSIGNED NULL | preenchido só após pedido criado |
-| `expires_at` | DATETIME | emissão + 30 min |
-| `viewed_count` | INT UNSIGNED | 0 por omissão |
-| `first_viewed_at` | DATETIME NULL | |
-| `created_at`, `updated_at` | DATETIME | |
-
-Índices: `token_hash`, `quote_id`, (`contact_hash`, `status`), `expires_at`. Limpeza lógica: marcar `expired`; não apagar recibos.
-
-**Rotas e segurança**
-- `GET /kiesse/cotacao/{token}` — só leitura; valida formato, procura por hash, verifica `status`/`expires_at`, recalcula preço oficial para mostrar; **nunca cria reserva**. Regista `viewed_count`/`first_viewed_at` (única escrita permitida). Token inválido, expirado ou revogado → página neutra «Cotação expirada — Actualizar cotação / Voltar à Kiesse».
-- `POST /kiesse/cotacao/{token}/revalidar` — recalcula disponibilidade e preço oficial; se mudou, mostra o novo total e exige nova confirmação. Não cria reserva.
-- `POST /kiesse/cotacao/{token}/reservar` — **só depois de P0.2**; exige identidade verificada (sessão Mbanji autenticada correspondente ao `contact_hash`, ou confirmação pela Kiesse no WhatsApp), CSRF, limite de pedidos, anti-auto-reserva e idempotência; recalcula o total no servidor (ignora valores do navegador) e cria um único pedido pendente de aprovação. Pagamento/referência continuam só após aprovação do parceiro.
-- Cabeçalhos em todas as respostas: `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`; acrescentar `Disallow: /kiesse/cotacao` ao `robots.txt`. Sem token em logs (registar apenas `quote_id`).
-- Posse do link não autentica nem autoriza escrita; o link não dá acesso a reservas nem a dados de terceiros.
-
-**Bandeira e fallback**
-- `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão + `KIESSE_QUOTE_VIEWER_PILOT_ALLOWLIST` (privada). Activa apenas se a bandeira estiver ligada e o contacto estiver na allowlist.
-- Desligada: mantém exactamente o carrossel actual (quick_reply «Ver detalhes»/«Pedir reserva»), a oferta única actual e a conversão de URLs. Ligada: carrossel com cartões `cta_url` «Ver opção»; uma opção → `cta_url` «Ver opção». Nunca emitir os dois modelos para o mesmo resultado.
-
-**Mapeamento das categorias para a página**
-
-| Categoria | Cotação | Particularidades na página |
-|---|---|---|
-| `space` | `BookingCoreBridge::quote(SpaceOfferAdapter)` | noites, capacidade, check-in/out |
-| `hotel` | idem `HotelOfferAdapter` | quarto escolhido e unidades obrigatórios |
-| `tour` | idem `TourOfferAdapter` | dia único, participantes |
-| `event` | idem `EventOfferAdapter` | mostrar a sessão efectivamente cotada (próxima disponível) e bilhetes |
-| `boat` | idem `BoatOfferAdapter` | hora de início e duração obrigatórias |
-| `car` | idem `CarOfferAdapter` | datas, quantidade; reserva pela página requer alinhar o serviço de reserva (ver pré-requisitos) |
-
-**Integração da reserva:** o `CrmClientBookingService` actual é orientado ao CRM (canal, actor, workspace, `request_id`) e o `prepare` compara com uma **estimativa** (`estimateAmountMinor`), não com a cotação oficial. Proposta: extrair um serviço interno comum (identidade + adapter + `BookingCoreBridge::withExpectedTotal(total oficial revalidado)` + idempotência persistente) usado pelo WhatsApp, pelo CRM e pela página, sem duplicar regras.
-
-**Eventos Outbox → CRM**
-- Novo `event_type = quote_event` (versão 1) no mesmo outbox e com a mesma assinatura: `event_id` (idempotente), `quote_event` ∈ {`quote_viewed`, `quote_expired`, `booking_requested`}, `quote_id`, `booking_id` (nulo excepto em `booking_requested`), `category`, `object_id`, `object_revision`, `channel`, `contact_hash` ou referência de contacto já conhecida, `occurred_at`. Sem token, sem URL, sem PII adicional.
-- `event_key = sha256('quote:' + quote_id + ':' + quote_event [+ ':' + booking_id])`; `quote_viewed` emitido só na primeira visualização.
-- Receptor CRM: aceitar o novo tipo, registar actividade/histórico correlacionado por `quote_id`; `booking_requested` faz upsert do cartão por `booking_id` (mesma chave da projecção de reservas), nunca cria cartão por visualização.
-- Falha do CRM nunca afecta a página nem reenvia mensagens WhatsApp.
-
-**Pré-requisitos e surpresas antes de codificar P1.V.1**
-1. `CrmClientBookingService` e o respectivo controlador aceitam apenas `hotel, space, tour, event, boat` — **`car` não está incluído**, embora o WhatsApp o suporte.
-2. O `prepare` do CRM usa preço estimado; a página deve usar a cotação oficial.
-3. O espelho só aceita `message`/`status`; os eventos de cotação exigem alteração no CRM antes de serem emitidos.
-4. Não há emissor de `bookings/sync` na `mbanji.ao`; confirmar como os pipelines são alimentados hoje antes de ligar `booking_requested`.
-5. Piloto fixado no código e activações por ficheiros em `storage/app`; a nova bandeira deve usar configuração + allowlist.
-6. `mbanji.ao` sem Git: guardar cópia selectiva dos ficheiros antes de qualquer alteração.
-7. 10 Rent-a-Car publicados não têm imagem/galeria: prever alternativa sem imagem (e excluí-los do carrossel, que exige cabeçalho de imagem).
-8. Eventos: a data é escolhida pelo sistema; a página deve mostrar a sessão cotada.
-9. Identidade na página: abrir o link no navegador não prova identidade; definir o mecanismo (sessão Mbanji via link mágico/OTP existente ou confirmação no WhatsApp) antes da escrita.
-
-### 5.10 P1.V.1 e P1.V.2 — Implementação e validação isolada do visualizador read-only (19/12/2026, 20:30–20:36 WAT)
-
-**Escopo e decisões de produto aprovadas (19/12/2026, 20:28 WAT):**
-
-1. **Visualizador estritamente informativo (só leitura, zero transacções):** a rota `GET /kiesse/cotacao/{token}` serve exclusivamente para apresentar fotografias reais, galeria, localização, características, condições e valor oficial em AOA calculado pelo servidor. Por decisão explícita de produto, **não inclui botão de reserva/checkout/pagamento**, **não expõe rota `POST .../reservar`** e **não inclui logo, ícone ou botão clicável do WhatsApp** (layout standalone limpo sem widgets flutuantes do site).
-2. **Fluxo de reserva directa no site `mbanji.ao`:** quando o cliente inicia uma reserva no site, o sistema deve solicitar acesso/autenticação e, após a criação do pedido, enviar notificação para o WhatsApp com os dados do pedido e a indicação de que aguarda confirmação do proprietário *(a implementar em intervenção dedicada)*.
-3. **Pontos técnicos aprovados para próximas entregas:** unificar `CrmClientBookingService` (incluindo Rent-a-Car e cálculo oficial via `BookingCoreBridge`), evoluir o receptor de espelho do CRM para aceitar eventos `quote_event` e manter backup selectivo prévio em todas as alterações à `mbanji.ao`.
-4. **Isolamento e bandeira:** `KIESSE_QUOTE_VIEWER_ENABLED=false` por omissão; carrossel nativo de produção 100% intacto; zero mensagens enviadas.
-
-**Backup selectivo pré-alteração:**
-
-- Arquivo `backup-mbanji-pre-p1v-20261219.tar.gz` (230 KB) criado no servidor e arquivado localmente antes de qualquer escrita, contendo `modules/Whatsapp/`, `routes/`, `config/` e `public_html/robots.txt`.
-- Cópias de segurança `.bak-20261219-p1v` criadas para `modules/Whatsapp/Routes/web.php` e `public_html/robots.txt`.
-
-**Artefactos implementados na `mbanji.ao` (todos validados com `php -l`, 0 erros):**
-
-- **Base de dados:** migration `database/migrations/2026_12_19_203000_create_kiesse_quote_tokens_table.php` aplicada isoladamente (`19,87 ms`): tabela `kiesse_quote_tokens` com `quote_id` (UUID único), `token_hash` (SHA-256 único), `category`, `object_id`, `object_revision`, `channel`, `contact_hash` (HMAC-SHA256 com `APP_KEY`), `user_id`, `search_params_json`, `price_snapshot_json`, `status` (`active|expired|revoked|converted`), `booking_id`, `expires_at`, `viewed_count`, `first_viewed_at`, `timestamps` e índices em `(status, expires_at)` e `(category, object_id)`.
-- **Configuração:** `config/kiesse_quote_viewer.php` com `enabled=false` (`KIESSE_QUOTE_VIEWER_ENABLED`), `ttl_minutes=30`, `pilot_allowlist=[]` e `rate_limit_per_minute=30`.
-- **Serviço:** `modules/Whatsapp/Services/KiesseQuoteTokenService.php` (`issue`, `resolve`, `buildViewModel`, `revoke`): gera token opaco de 32 bytes em base64url (43 caracteres, sem PII), compara `token_hash` em tempo constante (`hash_equals`), e calcula cotações oficiais via os 6 adapters reais (`Space`, `Hotel`, `Tour`, `Event`, `Boat`, `Car`) + `BookingCoreBridge::quote()` em modo só-leitura (sem gravar em `bc_bookings`).
-- **Controlador e rotas:** `modules/Whatsapp/Controllers/KiesseQuoteViewerController.php` e `modules/Whatsapp/Routes/web.php` com apenas 2 rotas:
-  - `GET /kiesse/cotacao/{token}` (`throttle:30,1`)
-  - `POST /kiesse/cotacao/{token}/revalidar` (CSRF + `throttle:15,1`, apenas recalcula disponibilidade/preço oficial)
-  - Cabeçalhos obrigatórios em todas as respostas: `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store, no-cache, must-revalidate, private`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`.
-- **Views standalone mobile-first:** `modules/Whatsapp/Views/quote-viewer.blade.php` e `modules/Whatsapp/Views/quote-viewer-status.blade.php` com identidade visual Mbanji/Kiesse, galeria interactiva com swipe e fallback SVG elegante para anúncios sem fotos, tabela de valor oficial em AOA (subtotal + taxas = total), botão discreto «Actualizar cotação» e nota informativa de rodapé — sem herdar o layout do site, garantindo zero widgets flutuantes, zero logo/link WhatsApp e zero botões de reserva.
-- **SEO/Privacidade:** `public_html/robots.txt` actualizado com `Disallow: /kiesse/cotacao`.
-
-**Evidências da validação isolada (19/12/2026, 20:35–20:36 WAT):**
-
-| Categoria | Oferta (ID) | Subtotal oficial | Taxas | Total oficial | GET HTTP | Cabeçalhos segurança | Elementos proibidos (`wa.me`, WhatsApp, reserva, checkout) |
-|---|---|---:|---:|---:|---|---|---|
-| `space` | #13 | 900.000,00 AOA | 300,00 AOA | 900.300,00 AOA | `200` | OK | Nenhum (OK) |
-| `hotel` | #18 | 100.000,00 AOA | 100,00 AOA | 100.100,00 AOA | `200` | OK | Nenhum (OK) |
-| `tour` | #17 | 260.000,00 AOA | 100,00 AOA | 260.100,00 AOA | `200` | OK | Nenhum (OK) |
-| `event` | #148 | 34.176,00 AOA | 100,00 AOA | 34.276,00 AOA | `200` | OK | Nenhum (OK) |
-| `boat` | #14 | 500.000,00 AOA | 0,00 AOA | 500.000,00 AOA | `200` | OK | Nenhum (OK) |
-| `car` | #15 | 105.000,00 AOA | 300,00 AOA | 105.300,00 AOA | `200` | OK | Nenhum (OK) |
-
-- **Protecção de dados na BD:** nos 6 testes, token bruto (43 chars) e contacto não aparecem em claro na tabela (`token_hash = SHA-256` verificado).
-- **Fallback sem fotografias:** renderização validada com lista vazia de fotos (`gallery-fallback` Mbanji apresentado correctamente).
-- **Revalidação (`POST /kiesse/cotacao/{token}/revalidar`):** validada com cookie + CSRF real (`HTTP 200`, `ok: true`, `price_changed: false`, total `900.300 AOA`), sem criar reservas.
-- **Inexistência de rota transaccional:** `POST /kiesse/cotacao/{token}/reservar` devolveu `HTTP 405`.
-- **Estados de erro e revogação:** token adulterado → `HTTP 404` (`noindex, nofollow`); token expirado → `HTTP 410` e actualizado para `status=expired` na BD; token revogado via `revoke()` → `HTTP 410`.
-- **Limpeza e integridade final:** 7/7 tokens de teste removidos (`kiesse_quote_tokens = 0` linhas), `bc_bookings = 109` (inalterado), `bc_booking_payments = 15` (inalterado), `https://mbanji.ao/robots.txt` contém `Disallow: /kiesse/cotacao`, `https://mbanji.ao` `HTTP 200`, `https://crm.mbanji.ao/api/health` `HTTP 200`, `KIESSE_QUOTE_VIEWER_ENABLED=false`.
-
-### 5.11 P1.V.3 — Unificação Rent-a-Car/preço oficial, `quote_event` v1 (CRM + `mbanji.ao`) e aviso WhatsApp pós-reserva web (20/12/2026, 01:30–01:48 WAT)
-
-Após aprovação explícita do proprietário em 20/12/2026 às 01:23 WAT para avançar com as três frentes, foram concluídas e validadas em isolamento tanto a parte do CRM (`hjmiguel/wacrm`) como todas as três frentes no servidor `mbanji.ao`, com backups `.bak-20261220` prévios e todas as bandeiras desligadas por omissão:
-
-- **Frente 1 (`mbanji.ao`) — Unificação do `CrmClientBookingService` (Rent-a-Car + preço oficial):**
-  - Ficheiros actualizados (com backups `.bak-20261220`): `modules/Whatsapp/Controllers/CrmBusinessClientBookingController.php` e `modules/Whatsapp/Services/CrmClientBookingService.php`.
-  - Adicionado suporte completo a **Rent-a-Car (`car`)** via `CarOfferAdapter` (incluindo parâmetro opcional `number` validado em `validPrepareArgs`), preservando intactas as restantes 5 categorias (`hotel`, `space`, `tour`, `event`, `boat`).
-  - Substituída a estimativa local `estimateAmountMinor` pelo cálculo oficial `BookingCoreBridge::quote()` em `prepare()` e adicionada validação de divergência de total em `execute()` através de `BookingCoreBridge::withExpectedTotal()` (devolvendo `price_changed` e revertendo a transacção em caso de alteração de preço entre `prepare` e `execute`), mantendo HMAC-SHA256, allowlist piloto, anti-auto-reserva, dupla confirmação (`confirmed=true`) e idempotência persistente (`kiesse_crm_booking_idempotency`).
-- **Frente 2 (CRM `hjmiguel/wacrm` + `mbanji.ao`) — Suporte completo a `quote_event` v1:**
-  - **CRM (`hjmiguel/wacrm`, branch `kiesse/quote-event-mirror`, commit `48d4c904`, sem merge em `main`):** `src/lib/kiesse/native-mirror.ts`, `src/app/api/kiesse/mirror/route.ts` e `supabase/migrations/079_kiesse_quote_events.sql` (tabela append-only `public.kiesse_quote_events` com RLS e chave única `(account_id, quote_id, action)`). Validação local: `tsc` 0 erros, ESLint 0 erros, Vitest **187/187 ficheiros / 2086/2086 testes**, Next.js build **60/60 páginas**.
-  - **`mbanji.ao` (com backups `.bak-20261220`):** adicionada a bandeira `events_enabled` (`KIESSE_QUOTE_EVENTS_ENABLED=false` por omissão) em `config/kiesse_quote_viewer.php`, método `KiesseMessageMirror::quoteEvent()` em `modules/Whatsapp/Services/Crm/KiesseMessageMirror.php` (payload alinhado a 100% com `MirrorQuoteEvent` v1 do CRM, sem PII em texto limpo e com deduplicação por `event_key`) e hooks de `quote_viewed` e `quote_expired` em `modules/Whatsapp/Controllers/KiesseQuoteViewerController.php`.
-- **Frente 3 (`mbanji.ao`) — Auditoria de acesso no checkout web + aviso WhatsApp pós-reserva atrás de bandeira:**
-  - **Estado exacto do login no checkout web (verificado sem alterar `core_settings`):** `core_settings.booking_guest_checkout` encontra-se vazio (`""`), pelo que `is_enable_guest_checkout()` devolve falso; `BookingController::addToCart()` permite adicionar ao carrinho como visitante, mas tanto `GET /booking/{code}/checkout` (`validateCheckout`, redireccionando para `login`) como `POST /booking/doCheckout` (`validateDoCheckout`, devolvendo `HTTP 401`) e `GET /booking/{code}` (`detail`) **já exigem autenticação obrigatória** em produção.
-  - **Aviso WhatsApp para reservas do site (bandeira desligada por omissão):** criados `config/kiesse_site_booking_whatsapp.php` (`KIESSE_SITE_BOOKING_WHATSAPP_ENABLED=false` + `pilot_allowlist`), `modules/Whatsapp/Services/KiesseSiteBookingNotificationService.php` e `modules/Whatsapp/Listeners/SendKiesseSiteBookingWhatsapp.php`, e registados os hooks em `modules/Whatsapp/ModuleProvider.php` (`BookingCreatedEvent`) e em `modules/Booking/Controllers/BookingController.php` (percurso de pedido de disponibilidade em `doCheckout`). Exclui automaticamente reservas originadas na Kiesse WhatsApp/CRM (`kiesse_source=whatsapp` ou `kiesse_crm_client_pilot=1`), aplica deduplicação por `booking_id` (`bc_booking_meta`), e formata mensagem formal em português com `#ID`, serviço, datas, pessoas/hóspedes, total oficial em AOA e aviso explícito de que **aguarda confirmação do proprietário e ainda não deve efectuar pagamento** (a referência Multicaixa só segue após confirmação).
-- **Validação isolada na `mbanji.ao` (01:44–01:47 WAT):**
-  - `php -l`: **10/10** ficheiros PHP criados/alterados sem erros de sintaxe.
-  - **Suite isolada em transacção revertida (`Event::fake()` / `Mail::fake()` / `Queue::fake()` + cliente WhatsApp simulado, zero chamadas à Meta): 24/24 testes aprovados**, cobrindo:
-    - Frente 1 (12/12): validação de `car` e `number`, cotação oficial Rent-a-Car (`105.300,00 AOA`), bloqueio anti-auto-reserva, divergência de preço em `prepare`, `prepare` + `execute` com `confirmed=true`, replay idempotente com o mesmo `booking_id` e bloqueio por divergência de preço entre `prepare` e `execute` (`price_changed`).
-    - Frente 2 (5/5): `events_enabled=false` gera 0 linhas no outbox; `events_enabled=true` gera `quote_viewed` 100% conforme `MirrorQuoteEvent` v1, deduplica replay e emite `quote_expired`.
-    - Frente 3 (6/6): `booking_guest_checkout` desactivado; `enabled=false` gera 0 envios; `enabled=true` envia aviso formal com dados reais e aviso de não pagamento; replay deduplicado por `booking_id`; exclusão de reserva WhatsApp/CRM; bloqueio por `pilot_allowlist`.
-    - Limpeza (1/1): baseline de BD intacto após rollback.
-- **Estado final verificado (01:47 WAT):**
-  - Bandeiras por omissão: `KIESSE_QUOTE_VIEWER_ENABLED=false`, `KIESSE_QUOTE_EVENTS_ENABLED=false`, `KIESSE_SITE_BOOKING_WHATSAPP_ENABLED=false`.
-  - Baseline BD intacto: `bc_bookings=110`, `bc_booking_payments=15`, `kiesse_crm_booking_idempotency=0`, `kiesse_quote_tokens=0`, `kiesse_crm_mirror_outbox=645`, `jobs=0`.
-  - Saúde HTTP: `https://mbanji.ao` em `HTTP 200`, `https://crm.mbanji.ao/api/health` em `HTTP 200` (`{"status":"ok","version":"0.8.0","checks":{"database":"ok"}}`). ProxyPay (`11367`), titularidade Meta (`501`/`050`) e `core_settings` intocados; zero mensagens enviadas a terceiros.
-
-### 5.12 Publicação do `quote_event` v1 no CRM e activação das bandeiras P1.V em modo piloto (20/12/2026, 01:47–01:55 WAT)
-
-Após aprovação do proprietário em 20/12/2026 às 01:46 WAT («Avança»), foi publicado o receptor `quote_event` v1 no CRM e activadas na `mbanji.ao` as três bandeiras P1.V, **exclusivamente para o piloto autorizado** (`<parceiro piloto autorizado>`):
-
-- **CRM (`hjmiguel/wacrm`) — PR e squash-merge:**
-  - Criada a [PR #16](https://github.com/hjmiguel/wacrm/pull/16) (`kiesse/quote-event-mirror` → `main`, head `48d4c904`, estado `mergeable: clean`, 5 ficheiros: `native-mirror.ts`, `route.ts`, testes e migration `079`).
-  - Squash-merge concluído: `main` em [`7c894ca5`](https://github.com/hjmiguel/wacrm/commit/7c894ca51d5b80e612d55860d2f667488d020b4c) (01:48 WAT).
-- **Supabase (`wddeqfxmtucuzlqtpaxg`) — migration `079_kiesse_quote_events.sql`:** aplicada de forma transaccional (antes inexistente). Verificado: tabela `public.kiesse_quote_events` criada com **RLS activa**, índices `kiesse_quote_events_account_occurred_idx`, `kiesse_quote_events_contact_idx` e índice único de idempotência `kiesse_quote_events_idempotency (account_id, quote_id, action)`, constraints de `action`, `category`, `schema_version`, `quote_id`, `object_id`, `booking_id`, `channel` e `contact_phone_hash`; sem policies (acesso directo negado a `anon`/`authenticated`, que também não têm privilégios na tabela); função `mirror_kiesse_quote_event` `security definer` executável apenas por `service_role`; `redeem_invitation` actualizada para preservar o histórico `kiesse_quote_events` (conteúdo anterior igual ao de `076`, apenas com a nova tabela acrescentada). Nota: `service_role` mantém os privilégios por omissão do schema sobre a tabela (apenas lado servidor).
-- **Hostinger (`crm.mbanji.ao`) — auto-deploy:** build/deploy `01a290eb-f777-7ec8-9a2e-2e5f952f36db` do commit `7c894ca5` em `main`, estado **completed** (01:49 WAT). `GET https://crm.mbanji.ao/api/health` → `HTTP 200` (`{"status":"ok","version":"0.8.0","checks":{"database":"ok"}}`).
-- **`mbanji.ao` — bandeiras P1.V em modo piloto:**
-  - Backup prévio: `.env.bak-20261220-p1v-pilot` (cópia idêntica, permissões `600`).
-  - Nomes confirmados nos ficheiros de configuração: `KIESSE_QUOTE_VIEWER_PILOT_ALLOWLIST` (`config/kiesse_quote_viewer.php`) e `KIESSE_SITE_BOOKING_WHATSAPP_PILOT_ALLOWLIST` (`config/kiesse_site_booking_whatsapp.php`).
-  - Acrescentadas apenas variáveis não secretas: `KIESSE_QUOTE_VIEWER_ENABLED=true`, `KIESSE_QUOTE_VIEWER_PILOT_ALLOWLIST=<parceiro piloto autorizado>`, `KIESSE_QUOTE_EVENTS_ENABLED=true`, `KIESSE_SITE_BOOKING_WHATSAPP_ENABLED=true`, `KIESSE_SITE_BOOKING_WHATSAPP_PILOT_ALLOWLIST=<parceiro piloto autorizado>`; restantes linhas do `.env` inalteradas; `php artisan config:clear` executado.
-  - Verificação por PHP: `kiesse_quote_viewer.enabled=true`, `kiesse_quote_viewer.events_enabled=true`, `kiesse_quote_viewer.pilot_allowlist` com apenas o piloto; `kiesse_site_booking_whatsapp.enabled=true`, `pilot_allowlist` com apenas o piloto.
-  - Allowlist do aviso WhatsApp pós-reserva web (lógica real de `KiesseSiteBookingNotificationService::evaluate`, com normalização de telefone): piloto aceite nos formatos internacional, com `+`/espaços e local de 9 dígitos; números fora da allowlist (ex.: `244999999999`, `999999999` e um número adjacente ao piloto) **rejeitados**. Como a allowlist só é aplicada quando não está vazia, ficou explicitamente preenchida apenas com o piloto.
-  - **Limitação registada:** a allowlist `kiesse_quote_viewer.pilot_allowlist` ainda **não é lida por nenhum ponto do código** (a emissão de tokens `KiesseQuoteTokenService::issue()` ainda não está ligada ao carrossel/Kiesse e a página pública depende apenas do token opaco). Na prática, nenhum cliente recebe ligações de cotação enquanto o carrossel não emitir tokens; `kiesse_quote_tokens=0`. Antes de ligar o visualizador ao carrossel, a emissão de tokens deve passar a verificar `enabled` e a allowlist do piloto.
-  - `KIESSE_QUOTE_EVENTS_ENABLED` não tem allowlist própria: os eventos só são gerados quando uma página de cotação é aberta/expira, o que depende de tokens emitidos (actualmente nenhum emitido pelo fluxo produtivo).
-- **Validação em vivo do receptor `POST https://crm.mbanji.ao/api/kiesse/mirror` (01:49–01:50 WAT):**
-  - `quote_event` (`quote_viewed`) sem assinatura → `HTTP 401` (`unauthorized`).
-  - `quote_event` com assinatura inválida → `HTTP 401`.
-  - `quote_event` (`quote_viewed`) assinado com HMAC-SHA256 válido (segredo usado apenas no servidor, nunca impresso) → `HTTP 200`, `deduplicated:false`, registo criado em `kiesse_quote_events` (workspace Mbanji, `quote_viewed`, categoria `space`, hash de contacto com 64 caracteres, sem telefone em claro).
-  - Replay do mesmo evento → `HTTP 200`, `deduplicated:true`, mesmo `event_id`, **1 única linha**.
-  - Linha de teste apagada no fim: `kiesse_quote_events=0`.
-- **Estado final verificado:** `https://mbanji.ao` `HTTP 200`; `https://crm.mbanji.ao/api/health` `HTTP 200`; token de cotação inexistente → `HTTP 404`; `whatsapp_config` com **0 linhas** no workspace Mbanji (a única linha existente pertence a outro workspace, inalterada); `kiesse_quote_events=0`; `kiesse_quote_tokens=0`; `bc_bookings=110` (baseline); `kiesse_crm_mirror_outbox=645` (baseline); 0 registos de aviso WhatsApp pós-reserva web; ProxyPay (`11367`) e titularidade Meta (`501`/`050`) intocados; zero mensagens WhatsApp enviadas a terceiros.
-
-### 5.13 P1.V — Ligação do carrossel piloto ao visualizador só de leitura (CTA URL «Ver opção») (20/12/2026, 02:15–02:25 WAT)
-
-Após a instrução do proprietário em 20/12/2026 às 02:14 WAT («Continuar»), foi ligado o carrossel piloto da Kiesse Clientes na `mbanji.ao` ao visualizador estritamente só de leitura (`/kiesse/cotacao/{token}`), com a verificação obrigatória de `KIESSE_QUOTE_VIEWER_ENABLED` e `KIESSE_QUOTE_VIEWER_PILOT_ALLOWLIST` na emissão de tokens. A limitação registada na secção 5.12 (allowlist do visualizador ainda não lida pelo código) fica assim resolvida.
-
-**Ficheiros e backups (`.bak-20261220-carousel`, cópias idênticas antes da edição):**
-
-| Ficheiro | Alteração |
-|---|---|
-| `modules/Whatsapp/Services/KiesseQuoteTokenService.php` (backup `.bak-20261220-carousel`) | Novos `isEnabledForPhone(?string $phone): bool`, `normalizePilotPhone()` e `issueForViewer(...)` (emite apenas se a guarda aceitar o contacto; caso contrário lança excepção sem escrever nada). `issue()` mantém-se inalterado para usos internos/administrativos. |
-| `modules/Whatsapp/Services/Offers/QuoteViewerCarousel.php` (**novo**) | Constrói e envia a apresentação com visualizador: carrossel CTA URL (2–6 cartões) ou mensagem `cta_url` isolada (1 oferta); uma única mensagem; limpeza dos tokens emitidos se a emissão ou o envio falhar. |
-| `modules/Whatsapp/Services/AgentTools.php` (backup `.bak-20261220-carousel`) | Em `pesquisar_ofertas`, dentro do bloco piloto do carrossel (piloto + `storage/app/kiesse-carousel-pilot.enabled` + dedupe por evento de entrada), chama primeiro `QuoteViewerCarousel::tryPresent(...)`; se devolver `null`, segue exactamente o código anterior. Passa `data_inicio`/`data_fim` da pesquisa como parâmetros da cotação quando existem. |
-| `modules/Whatsapp/Controllers/KiesseQuoteViewerController.php` (backup `.bak-20261220-carousel`) | Reversão imediata: com `enabled !== true`, `GET /kiesse/cotacao/{token}` e `POST …/revalidar` respondem `HTTP 410` («Visualização indisponível») sem ler a cotação, mantendo os cabeçalhos de segurança. |
-
-**Guarda de bandeira + allowlist (`isEnabledForPhone`):**
-- Exige `config('kiesse_quote_viewer.enabled') === true`.
-- Exige allowlist **não vazia**; allowlist vazia **nega todos** (padrão seguro em modo piloto).
-- Compara apenas dígitos: `+244 …`, `244…`, `00 244…`, com espaços, e o formato local de 9 dígitos (prefixado com `244`).
-- Allowlist actual: apenas o `<parceiro piloto autorizado>` (1 entrada). O fluxo do carrossel só emite tokens através de `issueForViewer()`, que aplica a mesma guarda.
-- A abertura de uma ligação já emitida depende do token opaco e da bandeira global; a allowlist controla **quem recebe** ligações.
-
-**Comportamento por caso:**
-- **Piloto autorizado, bandeira ligada, 2–6 ofertas elegíveis:** 1 token opaco por cartão e **uma** mensagem `interactive` `type=carousel` (Graph API `v26.0`), com todos os cartões `type: cta_url`, cabeçalho de imagem HTTPS, corpo do cartão ≤ 160 caracteres (título, localização, «Desde … Kz») e `action: {name: 'cta_url', parameters: {display_text: 'Ver opção', url: 'https://mbanji.ao/kiesse/cotacao/{token}'}}`. Sem botões `quick_reply` (os dois modelos nunca se misturam) e sem segunda mensagem.
-- **Piloto autorizado, bandeira ligada, 1 oferta elegível:** **uma** mensagem `interactive` `type: cta_url` com imagem de cabeçalho e botão «Ver opção» para `https://mbanji.ao/kiesse/cotacao/{token}`.
-- **Oferta sem imagem HTTPS válida:** usa imagem segura de fallback (logótipo público Mbanji em `https://mbanji.ao/uploads/...`, `HTTP 200`), sem partir o carrossel.
-- **Bandeira desligada, contacto fora da allowlist, ou falha na emissão de tokens:** `tryPresent` devolve `null` sem emitir tokens (ou apaga os tokens parciais) e mantém-se exactamente a apresentação anterior. Depois de a chamada à Meta ser feita, nunca há reenvio nem queda para a apresentação anterior (evita duplicados); em envio não confirmado, os tokens emitidos são apagados.
-- O dedupe existente por evento de entrada (`kiesse:carousel:<hash>`) continua a impedir apresentações repetidas do mesmo evento.
-
-**Validação isolada (transacção revertida, cliente HTTP da Meta simulado com `Http::fake`; zero chamadas reais à Meta): 35/35 aprovados.**
-
-| Verificação | Resultado |
-|---|---|
-| `isEnabledForPhone` — piloto em 6 formatos (internacional, `+`, espaços, local de 9 dígitos, `00`) | Aceite |
-| Números fora da allowlist, vazio/nulo, allowlist vazia | Rejeitados |
-| `enabled=false` (incluindo piloto) | Rejeitado |
-| `issueForViewer` para contacto fora da allowlist | Recusado, 0 linhas criadas |
-| Carrossel multi-oferta via `AgentTools::call('pesquisar_ofertas')` — `space`, `hotel`, `tour`, `boat`, `car` | `carousel_cta_url`, 6 cartões, 1 chamada Meta simulada, todos os cartões `cta_url` «Ver opção», URL sem dados pessoais, sem `quick_reply`; todas as ligações abertas `HTTP 200` com `noindex`/`no-referrer`, sem link `wa.me` e sem botão de reserva |
-| Oferta isolada — `event` (única oferta publicada) e `space` (1 oferta) | `single_cta_url`, 1 mensagem `cta_url` «Ver opção», ligação aberta `HTTP 200` |
-| Cartões 2, 3 e 6; limite de 6 com mais ofertas | Conforme |
-| Fallback de imagem | Imagem segura `HTTP 200` |
-| Dedupe do mesmo evento | 1 única mensagem; segunda chamada `already_presented` |
-| Reversão: ligação emitida com bandeira ligada → `200`; com `enabled=false` → `GET` e `revalidar` `410`; bandeira religada → `200` | Conforme |
-| `enabled=false` (piloto) — `space`, `car` | Carrossel anterior com `quick_reply`, 0 tokens |
-| Contacto fora da allowlist — `space`, `car` | Apresentação anterior (fotos/lista), nenhum `cta_url`, 0 tokens |
-| Falha na emissão (anúncios inexistentes) | Fallback para apresentação anterior, 0 tokens, 0 chamadas |
-| `php -l` nos 4 ficheiros | Sem erros |
-
-**Limpeza e estado final:** `kiesse_quote_tokens=0`; `bc_bookings=110`, `bc_booking_payments=15`, `kiesse_crm_mirror_outbox=645`, `jobs=0` (baseline inalterado); `https://mbanji.ao` `HTTP 200`; `https://crm.mbanji.ao/api/health` `HTTP 200`; token inexistente `HTTP 404`. ProxyPay (`11367`), `whatsapp_config` e titularidade Meta (`501`/`050`) intocados; zero mensagens WhatsApp reais enviadas; ficheiros temporários de teste removidos do servidor.
-
-**Limitações:** a validação foi simulada (payload e abertura das ligações verificados sem envio real); falta ainda o teste interactivo real no WhatsApp do piloto (recepção do carrossel CTA URL e da mensagem isolada no dispositivo). O limite de 6 cartões mantém o do carrossel piloto anterior (a Meta permite até 10).
-
-### 5.14 Emissor de reservas `mbanji.ao → CRM` e gatilho `deal_stage_changed` nas automações do CRM (20/12/2026, 03:15–03:30 WAT)
-
-Em execução dos dois blocos aprovados pela gestão (emissor automático de snapshots de reserva na `mbanji.ao` atrás de bandeira desligada por omissão, e gatilhos reais por mudança de estágio no motor de automações do CRM numa branch/PR dedicada):
-
-- **Bloco 1 — Emissor `mbanji.ao → CRM` (`/api/kiesse/bookings/sync`):**
-  - **Backups prévios:** `modules/Whatsapp/ModuleProvider.php.bak-20261220-sync` e `modules/Booking/Services/AvailabilityApprovalWorkflow.php.bak-20261220-sync`.
-  - **Ficheiros criados:** `config/kiesse_booking_sync.php` (`KIESSE_BOOKING_SYNC_ENABLED=false` por omissão, `endpoint_url`, `secret`, `timeout_seconds=5`, `test_mode`, `pilot_allowlist`), `modules/Whatsapp/Services/Crm/KiesseBookingSyncService.php` e `modules/Whatsapp/Listeners/SyncKiesseBookingToCrm.php`.
-  - **Hooks ligados (tolerantes a falhas, via `DB::afterCommit`):** `BookingCreatedEvent` e `BookingUpdatedEvent` em `modules/Whatsapp/ModuleProvider.php` (cobrindo criação de reservas no site/Kiesse, emissão de referência Multicaixa em `ProxyPayGateway::processUnlocked` e confirmação de pagamento em `Booking::markAsPaid`), bem como `AvailabilityApprovalWorkflow::request()` e `AvailabilityApprovalWorkflow::decide()` (aprovação/recusa do parceiro).
-  - **Conformidade com o contrato do CRM:** payload JSON estrito com exactamente as 10 chaves aceites por `parseBookingSnapshot` (`version`, `booking_id`, `role`, `test_mode`, `revision`, `phone`, `approval`, `payment`, `amount_minor`, `has_reference`), invariante pré-pagamento respeitada (`has_reference` e `paid` apenas quando `approval === 'approved'` e `amount_minor > 0`), assinatura `HMAC-SHA256` com prefixo `kiesse-booking-v1.<timestamp>.<rawBody>`, revisão monotónica por `(booking_id, role)` e supressão de reenvios sem mudança de estado.
-  - **Validação isolada (`php -l` 5/5 + transacção revertida + `Http::fake()`, zero chamadas reais):** **23/23** verificações aprovadas cobrindo bandeira desligada por omissão (0 chamadas HTTP), estados `pending`, `approved` (com referência), `paid`, `rejected` e `expired` para ambos os pipelines (`clientes` e `parceiros`), supressão de repetição idempotente, validação exacta da assinatura HMAC do CRM e bloqueio de números fora da `pilot_allowlist` (0 chamadas HTTP). Base no baseline (`bc_bookings=110`, `bc_booking_payments=15`, `kiesse_crm_mirror_outbox=667`, `jobs=0`).
-
-- **Bloco 2 — Gatilho `deal_stage_changed` nas automações do CRM (`hjmiguel/wacrm`):**
-  - **Branch dedicada:** `kiesse/automation-stage-triggers` criada a partir de `main` (`7c894ca5`), commit [`135e6250`](https://github.com/hjmiguel/wacrm/commit/135e62501517c22433a0e61342f1312b564de022); formulário de criação de PR contra `main` submetido para confirmação do utilizador (sem merge automático e sem alteração em produção).
-  - **Implementação:** novo tipo `deal_stage_changed` e `DealStageChangedTriggerConfig` (filtros opcionais `pipeline_id`, `to_stage_id`, `from_stage_id`, `stage_name`) em `src/types/index.ts`, `trigger-meta.ts`, `validate.ts`, `engine.ts` e editor visual (`automation-builder.tsx` + catálogos i18n `en`/`pt`/`es`/`ko`); helper `src/lib/automations/deal-stage-events.ts` com deduplicação idempotente via `automation_logs.trigger_event` (`deal_stage_changed:<deal_id>:<to_stage_id>:rev:<booking_revision>`); hook assíncrono não-bloqueante em `POST /api/kiesse/bookings/sync` (dispara apenas em `state === 'synced'` com mudança efectiva de estágio, ignorando `duplicate`/`stale`/`conflict` e estágios inalterados); e rota autenticada `POST /api/deals/stage-event` ligada às movimentações normais de negócios no CRM (`pipelines/page.tsx` e `deal-form.tsx`).
-  - **Validação local na branch:** `npx tsc --noEmit` (**0 erros**), `npm run lint` (**0 erros**), `npm test` Vitest (**189/189** ficheiros, **2100/2100** testes aprovados, incluindo `deal-stage-events.test.ts` e `api/kiesse/bookings/sync/route.test.ts`) e `npm run build` Next.js (**61/61** páginas geradas). Todas as automações Kiesse na BD permanecem `is_active = false` (zero envios).
-
-- **Saúde e isolamento verificados (20/12/2026, ~03:27 WAT):** `https://mbanji.ao` em `HTTP 200`, `https://crm.mbanji.ao/api/health` em `HTTP 200` (`status: ok`, `database: ok`), `KIESSE_BOOKING_SYNC_ENABLED=false`, ProxyPay (`11367`), `whatsapp_config` e canais Meta (`501`/`050`) intactos, zero mensagens enviadas.
-
-### 5.15 Conclusão do desenvolvimento técnico do plano — CRM, `mbanji.ao`, migração 080, runbook e versionamento (20/12/2026, 03:32–03:50 WAT)
-
-Em execução da autorização expressa da gestão para concluir todo o desenvolvimento técnico restante do plano (em ambiente de pré-produção, sem envio de mensagens reais e sem alteração da titularidade dos canais Meta nem do ProxyPay de produção):
-
-- **Bloco 1 — CRM (`hjmiguel/wacrm`, integrado em `main` no commit `e8b334b0` e publicado em `https://crm.mbanji.ao`):**
-  - **Gatilho `deal_stage_changed` em produção e automações alinhadas:** integrado `deal_stage_changed` (incluindo hook de `/api/kiesse/bookings/sync` e eventos do painel de negócios). Após backup prévio das tabelas Supabase, as 5 automações Kiesse do ciclo de vida de reservas foram migradas de `tag_added` para `deal_stage_changed` apontando para os `pipeline_id` e `to_stage_id` exactos dos pipelines *Kiesse Clientes — Reservas* e *Kiesse Parceiros — Operações*, mantendo todas as 8 automações com `is_active = false`.
-  - **Migração Supabase `080_kiesse_handoff_and_template_scope.sql` aplicada em live:** adicionadas colunas de auditoria de handoff humano em `conversations` (`human_handoff_at`, `human_handoff_by`, `human_handoff_reason` + índice parcial de conversas com IA pausada) e coluna `kiesse_channel` (`'clientes' | 'parceiros' | 'all'`) em `message_templates` com backfill exacto dos 39 templates aprovados (**38** em `clientes` e **1** — `kiesse_partner_new_booking` — em `parceiros`).
-  - **Pausa automática de IA em handoff humano (`human_handoff` / `ai_paused`):**
-    - Novo módulo `src/lib/kiesse/handoff.ts` com reconhecimento de etiquetas de handoff (`human_handoff`, `atendimento_humano`, `pausar_ia`), assinatura `HMAC-SHA256` (`kiesse-handoff-v1.<timestamp>.<rawBody>`) e sincronização tolerante a falhas para a `mbanji.ao` (`syncHandoffToMbanji`).
-    - `GET/POST /api/ai/autoreply/[conversationId]` alargado com registo de `human_handoff_at/by/reason` e sincronização HMAC; pausa automática ao enviar resposta manual de operador (`send-message.ts`) e ao aplicar etiqueta de handoff (`tag-events.ts`).
-    - Banner de conversa (`AiThreadBanner`) sempre operacional no Inbox para «Assumir conversa» (pausar IA) e «Devolver à IA», mesmo com auto-reply nativo do CRM desligado.
-  - **Separação de catálogo de templates por WABA (`Clientes 501` vs `Parceiros 050`):**
-    - Novo módulo `src/lib/kiesse/template-scope.ts` e endpoint local `PATCH /api/whatsapp/templates/[id]/scope` (sem chamadas à Graph API Meta).
-    - Filtros e badges por canal WABA em *Definições → Templates*, no *Template Picker* do Inbox e no selector do *Construtor de Automações*.
-  - **Painel de funil `quote_event` (P1.V) e saúde operacional (P1):**
-    - Novo módulo `src/lib/kiesse/metrics.ts`, endpoint autenticado `GET /api/kiesse/metrics?days=7|30|90` e componente `KiesseOperationsPanel` na página *Agentes → Utilização*, apresentando cotações abertas, pedidos de reserva, cotações expiradas, taxa de conversão, breakdown por categoria, canais espelhados, distribuição de templates por WABA e handoffs humanos activos.
-  - **Templates Meta pendentes e Manual de Operação / Cutover P3 / Rollback:**
-    - `docs/KIESSE_TEMPLATES_META_PENDENTES.md` + `scripts/kiesse-meta-templates-payload.json` (4 templates `UTILITY` em `pt_PT` prontos para submissão na WABA correcta; nunca `host_booking_created`).
-    - `docs/KIESSE_OPERACAO_E_ROLLBACK.md` cobrindo smoke checks, bandeiras graduais, checklist de testes no telemóvel piloto, cutover P3 canal a canal e procedimento de rollback em <2 minutos.
-  - **Validação CRM:** `npx tsc --noEmit` (0 erros), `npm run lint` (0 erros), **192/192 ficheiros / 2.107/2.107 testes Vitest aprovados**, build completo Next.js (**62/62 páginas**).
-
-- **Bloco 2 — `mbanji.ao` (`~/domains/mbanji.ao/bc-cms`):**
-  - **Suporte nativo a `human_handoff` / `ai_paused`:** criada tabela `kiesse_conversation_handoffs`, `config/kiesse_handoff.php`, `KiesseHandoffService`, `CrmHandoffController` (`POST /api/kiesse/handoff` com validação `HMAC-SHA256` e janela ±300s) e guardas de pausa de IA tanto em **Clientes (501)** (`ProcessInboundMessage.php`) como em **Parceiros (050)** (`WebhookController.php`, mantendo o espelho para o Inbox do CRM). Backups prévios: `.bak-20261220-handoff`.
-  - **Activação piloto do emissor de reservas:** backup `.env.bak-20261220-full` gravado; activado `KIESSE_BOOKING_SYNC_ENABLED=true` restrito exclusivamente à allowlist do `<parceiro piloto autorizado>` e `KIESSE_HANDOFF_SYNC_ENABLED=true`.
-  - **Versionamento Git local seguro de `bc-cms`:** criado `.gitignore` rigoroso (excluindo `.env*`, `storage/`, `vendor/`, `node_modules/`, `public/uploads/`, `*.bak*`, `*.log`, `*.sql`, chaves/segredos) e commit baseline `6595e31` com **116 ficheiros** e **0 ficheiros sensíveis** rastreados.
-  - **Validação `mbanji.ao` e smoke checks ponta-a-ponta:** `php -l` 6/6 sem erros; **16/16 testes isolados** em transacção revertida (HMAC, isolamento de canal `clientes`/`parceiros`/`all`, fail-open, HTTP 401/422/200, flags piloto); baseline intacto (`bc_bookings=110`, `bc_booking_payments=15`, `kiesse_conversation_handoffs=0`, `jobs=0`); ProxyPay (`11367`), `g_proxypay_sandbox`, `whatsapp_config` e canais Meta (`501`/`050`) intactos; zero mensagens reais enviadas. Smoke checks live: `mbanji.ao` `HTTP 200`, `crm.mbanji.ao/api/health` `HTTP 200`, `/kiesse/cotacao/404` `HTTP 404`, `/api/kiesse/handoff` `HTTP 401`, `/api/kiesse/bookings/sync` `HTTP 401`, `/api/kiesse/mirror` `HTTP 401`, `/api/kiesse/metrics` `HTTP 401`, `/api/whatsapp/templates/{id}/scope` `HTTP 401`.
-
-### 5.6 Histórico antes da centralização
-
-Em 17/12 o canal Parceiros na Mbanji passou a usar IA conversacional, identificação por telefone, autenticação por e-mail, consultas à conta, confirmação/recusa, consultas de anúncios e receitas e gestão limitada de preço/disponibilidade. Worker dedicado, allowlist privada e fila com idempotência. O canal Clientes foi preservado. São capacidades do percurso existente na Mbanji, não prova de que já foram transferidas ao CRM. Verificar funcionalidades equivalentes durante a migração, incluindo boas-vindas após autenticação e redireccionamento para WhatsApp.
-
-### 5.7 Testes já registados (histórico, não nova execução)
-
-- 17/12: 36/36 casos determinísticos no canal legado Parceiros: router, assinatura, duplicados, allowlist, filas, autorização, decisão e bloqueio de pagamento; IA em simulação.
-- CRM: 7/7 consultas operacionais e 5/5 testes de autenticação/recusa de reservas já decididas; 17 testes de simulação de decisões com transacções revertidas.
-- API de escrita: 32 casos transaccionais, 9 casos de controlador, 5 de transporte simulado e 2 verificações de sintaxe; endpoint protegido e desactivado no último teste documentado.
-- Estes resultados não equivalem a um ciclo de reserva real ponta a ponta. Repetir suite na versão publicada e registar evidências sanitizadas.
-
----
-
-### 5.16 Validação operacional, backup Supabase, alinhamento de segredos e correcção de hóspedes (20/12/2026, 09:50 WAT)
-
-**Âmbito:** execução das acções prioritárias do plano de aceitação operacional (Fases 3, 4 e 5, validação de segredos de sincronização, correcção da divergência no número de hóspedes e confirmação do estado P3 desactivado), sem envio de mensagens reais e sem impacto na operação actual.
-
-**1. Fase 3 — CI/CD e migrations (`hjmiguel/wacrm` e Supabase):**
-- Workflows GitHub Actions em `main` (`e8b334b0`): `CI` (run `50571857131`) e `Migrations` (run `50571857123`) concluídos com `success`.
-- Workflows GitHub Actions na PR #17 (`kiesse/channel-handoff-pilot`, draft, `555361e8`): `CI` (run `50602359535`) e `Migrations` (run `50602359548`) concluídos com `success` (PR mantida em draft até validação de contrato e ensaio interactivo piloto).
-- Base de dados Supabase (`wddeqfxmtucuzlqtpaxg`): migrations até `080_kiesse_handoff_and_template_scope.sql` confirmadas em live (`conversations` com colunas `human_handoff_at`/`human_handoff_by`/`human_handoff_reason`/`ai_autoreply_disabled`; `message_templates` com `kiesse_channel` — 38 `clientes`, 1 `parceiros`; 7 tabelas `kiesse_*` presentes).
-
-**2. Fase 4 — Backup completo e recuperável do Supabase:**
-- Gerado dump lógico completo (`public` + `supabase_migrations`, `pg_dump --no-owner --no-privileges`) comprimido e protegido (`chmod 600`) fora do repositório público (`/workspace/mbanji-backups/supabase-wacrm-20261220.sql.gz`).
-- Integridade validada: `gzip -t` OK, `172.290` bytes (`168,3 KiB`), `8.021` linhas, `45` instruções `CREATE TABLE`, `45` instruções `COPY`, checksum SHA-256 `c2a8e7864de878dac63ca25acab74bfda570d2ddee7d851433df78d44fba4808`.
-
-**3. Fase 5 — Publicação controlada na Hostinger (`crm.mbanji.ao`) e alinhamento de segredos de sincronização:**
-- Publicação Hostinger verificada: build `01a29155-7f52-781c-81cb-9a9e7ad34325` em estado `completed` (`2026-12-20 03:44 WAT`), branch `main`, commit `e8b334b03e904199eaf808a82a9797b009ef9c75`. Saúde live: `GET https://crm.mbanji.ao/api/health` → `HTTP 200` (`database: ok`), `HEAD https://mbanji.ao/` → `HTTP 200`.
-- Segredos de sincronização alinhados e validados por comparação de hash truncado (backups `.env.bak-20261220-secrets` em ambos os lados; nenhum valor exposto):
-  - `mbanji.ao → CRM` (`/api/kiesse/bookings/sync`): `KIESSE_BOOKING_SYNC_SECRET` alinhado em `bc-cms/.env` com o segredo activo em `crm.mbanji.ao` (`len=64`, hash consistente em ambos os lados; assinatura inválida rejeitada com `HTTP 401`).
-  - `CRM → mbanji.ao` (`/api/kiesse/handoff`): `KIESSE_HANDOFF_SYNC_URL` (`https://mbanji.ao/api/kiesse/handoff`) e `KIESSE_HANDOFF_SYNC_SECRET` configurados e alinhados nos dois lados (`len=64`, hash consistente; handshake HMAC validado em live: assinatura inválida → `HTTP 401`, assinatura válida → autenticado e validado pelo contrato sem escrita de lixo). Nota operacional: reiniciar/redeployar o processo Node.js em `crm.mbanji.ao` antes do ensaio interactivo de handoff para garantir recarga das novas variáveis de ambiente em memória.
-  - Restantes segredos partilhados (`KIESSE_MIRROR_SECRET`, `KIESSE_BRAIN_SECRET`, `KIESSE_CRM_BUSINESS_SECRET`, `KIESSE_CRM_DECISION_SECRET`, `KIESSE_CRM_CLIENT_BOOKING_SECRET`): todos confirmados alinhados (`len=64`).
-
-**4. Correcção da divergência no número de hóspedes (`mbanji.ao` / `bc-cms`):**
-- Causas identificadas: (i) `AgentTools.php` e `ClientBookingReview.php` podiam divergir entre `hospedes` e `adultos + criancas` quando ambos eram enviados com sobreposição (ex.: `hospedes=2, adultos=2, criancas=1`); (ii) `SpaceOfferAdapter.php` descartava `dates['adults']`/`dates['children']` e fixava `children=0`; (iii) `KiesseQuoteTokenService.php` ignorava `children` em `calculateOfficialQuote()` enquanto `buildSummaryRows()` incluía `adults + children`.
-- Correcção aplicada (backups `.bak-20261220-guests`, commit local `bc-cms` `2448914`): criado `KiesseGuestNormalizer` garantindo o invariante `adults + children === total_guests` em `AgentTools.php`, `ClientBookingReview.php`, `SpaceOfferAdapter.php` e `KiesseQuoteTokenService.php`.
-- Validação: `php -l` `5/5` sem erros; `10/10` testes unitários de normalização PT/EN; teste integrado em transacção revertida (`SpaceOfferAdapter` + `BookingCoreBridge::quote` + `Space::addToCart` com `hospedes=2, adultos=2, criancas=1`) confirmado com `bc_bookings.total_guests = 3` e `bc_booking_meta` (`adults=2, children=1`) e rollback limpo.
-
-**5. Confirmação P3 desactivado e integridade operacional:**
-- Workspace `reserva@mbanji.ao` no CRM com `whatsapp_config = 0`; todas as `8` automações com `is_active = false`; `KIESSE_BOOKING_SYNC_PILOT_ALLOWLIST` restrita a `1` contacto piloto; ProxyPay produção intacto (`g_proxypay_entity_id = 11367`, `g_proxypay_enable = 1`, `g_proxypay_sandbox = ""`); zero mensagens reais enviadas.
-
-**6. Estado do checklist de aceitação operacional (6/13 concluídos, 7/13 pendentes de testes interactivos no piloto ou aprovação externa Meta):**
-- `[x]` CI/CD e migrations aprovadas
-- `[x]` Backup recuperável da base de dados
-- `[x]` Publicação controlada na Hostinger
-- `[x]` Correcção da divergência no número de hóspedes
-- `[x]` Validação dos segredos de sincronização
-- `[x]` Confirmação de que o P3 permanece desactivado
-- `[ ]` Aprovação de reserva pelo parceiro *(ensaio interactivo no telemóvel piloto)*
-- `[ ]` Recusa de reserva pelo parceiro *(ensaio interactivo no telemóvel piloto)*
-- `[ ]` Referência Multicaixa após aprovação, em modo de teste *(ensaio interactivo no piloto)*
-- `[ ]` Transferência para atendimento humano *(ensaio interactivo no piloto após recarga do processo Node.js em `crm.mbanji.ao`)*
-- `[ ]` Devolução da conversa à IA *(ensaio interactivo no piloto)*
-- `[ ]` Ausência de mensagens duplicadas *(confirmação em tráfego interactivo piloto)*
-- `[ ]` Aprovação dos quatro templates Meta *(submissão e aprovação externa na Meta)*
-
-### 5.17 Publicação controlada da PR #17, testes live em piloto e verificação dos templates Meta (20/12/2026, 13:28–13:45 WAT)
-
-**1. Integração e publicação da PR #17 (`kiesse/channel-handoff-pilot`, commit `555361e8`):**
-- Validada a conformidade do contrato HMAC entre o CRM e `mbanji.ao` (`POST /api/kiesse/handoff`, prefixo `kiesse-handoff-v1`, canal explícito `clientes` | `parceiros`) e confirmados verdes os workflows `CI` (#50602359535) e `Migrations` (#50602359548) sobre `555361e8`.
-- Aplicada em live na Supabase a migração aditiva `081_kiesse_channel_handoff.sql` (`public.kiesse_channel_handoffs` + RPC atómica `public.claim_kiesse_channel_handoff`).
-- Configurada a variável `KIESSE_HANDOFF_PILOT_PHONE` (restrita ao `<parceiro piloto autorizado>`, sem segredos em código; backup `.env.bak-20261220-pr17`).
-- PR #17 marcada pronta e integrada em `main` no commit `f9a6f2343efcce26469acb411f0eb3f07a320fee` (**ponto de reversão:** commit anterior `e8b334b03e904199eaf808a82a9797b009ef9c75`).
-- Deploy automático concluído na Hostinger (`01a29155` → `01a29370-47f4-75b2-acef-c8d3ebc84270`, Node.js reiniciado às 13:33 WAT), com `https://crm.mbanji.ao/api/health` (`v0.8.0`, DB `ok`) e `https://mbanji.ao/` em `HTTP 200`, e novas rotas autenticadas (`/api/whatsapp/inbox-transport`, `/api/ai/autoreply/[id]`) a responder `HTTP 401` sem sessão.
-
-**2. Testes controlados em live no piloto (`<parceiro piloto autorizado>`, canais `050` e `501`, sem mensagens a clientes reais):**
-- **Correcção detectada durante o ensaio:** na `mbanji.ao`, `KIESSE_BOOKING_SYNC_TEST_MODE` não estava definido (causando `HTTP 422 invalid_event` face ao CRM em modo de teste). Corrigido para `KIESSE_BOOKING_SYNC_TEST_MODE=true` (backup `.env.bak-20261220-sync-testmode` + `php artisan config:clear`).
-- **Aprovação de reserva pelo parceiro (`050` + sync CRM):** **PASS técnico em live** — reserva sintética em transacção revertida na `mbanji.ao` sincronizou via HMAC para `https://crm.mbanji.ao/api/kiesse/bookings/sync` (`HTTP 200 synced` em `parceiros` e `clientes`, revisões 1→2), movendo os negócios na Supabase para `Disponibilidade aprovada` e `Aprovada — aguarda pagamento`, com limpeza completa no final. *(Pendente toque interactivo físico no telemóvel piloto.)*
-- **Recusa de reserva pelo parceiro (`050` + sync CRM):** **PASS técnico em live** — sincronização HMAC retornou `HTTP 200 synced` em ambos os canais, movendo os negócios para `Disponibilidade recusada` e `Recusada ou expirada`, sem emissão de referência Multicaixa e com limpeza completa. *(Pendente toque interactivo físico no telemóvel piloto.)*
-- **Referência Multicaixa em modo de teste (`30037`):** **PASS no invariante pré-pagamento** (`has_reference=false` em pendente/recusada mesmo perante metadado artificial; produção `11367` e `g_proxypay_sandbox=""` 100% intactos); **BLOQUEADO/PENDENTE na emissão HTTP real contra sandbox `30037`** apenas porque `g_proxypay_sandbox_api_key` encontra-se vazio em `core_settings` (sem nunca tocar na entidade de produção `11367`).
-- **Assumir conversa (pausa IA) e Devolver à IA (`CRM → mbanji.ao`):** **PASS técnico em live** — webhook HMAC assinado com a configuração de produção do CRM devolveu `HTTP 200` em `clientes` e `parceiros`, provando isolamento por canal (`clientes=PAUSED` sem afectar `parceiros` nem outro utilizador; `parceiros=PAUSED` sem afectar `clientes`), retorno à IA (`ACTIVE`) e lock atómico da RPC `claim_kiesse_channel_handoff` na Supabase, com limpeza total (`0` registos residuais). *(Pendente validação visual/clique no Inbox com telemóvel piloto.)*
-- **Ausência de duplicações:** **PASS técnico em live** — deduplicação local (`unchanged`), replay HTTP forçado no CRM devolveu `HTTP 200 {"state":"duplicate"}`, `whatsapp_config = 0` no workspace Mbanji e `8/8` automações com `is_active = false`.
-
-**3. Templates Meta `UTILITY` (`pt_PT`) — sem activar automações:**
-- Verificados via Meta Graph API `v26.0` nas respectivas WABAs — **4/4 já presentes e `APPROVED`** na Meta e espelhados na tabela `public.message_templates` da Supabase com o `kiesse_channel` correcto:
-  - `kiesse_booking_approved_multicaixa` (`clientes`, ID `2427374768033689`, `APPROVED`)
-  - `kiesse_booking_declined_or_expired` (`clientes`, ID `1616389287182281`, `APPROVED`)
-  - `kiesse_partner_approval_reminder` (`parceiros`, ID `1863803428104069`, `APPROVED`)
-  - `kiesse_partner_payment_confirmed` (`parceiros`, ID `2411195282958248`, `APPROVED`)
-
-**4. Integridade final e preservação:**
-- Backup Supabase `/workspace/mbanji-backups/supabase-wacrm-20261220.sql.gz` (`169K`, permissões `600`) preservado intacto (dispensado restauro adicional por decisão do owner).
-- Base de dados `mbanji.ao` intacta (`bc_bookings=110`, `bc_booking_payments=15`, `kiesse_conversation_handoffs=0`, `jobs=0`), ProxyPay `11367` intacto, **P3 DESACTIVADO** (`whatsapp_config=0`, `8/8` automações inactivas, `mbanji.ao` único emissor Meta).
-
-
-### 5.18 Validação interactiva de handoff/isolamento no piloto, auditoria à anomalia do Inbox e preparação de 2 reservas de teste a 0 Kz (20/12/2026, 14:06–14:20 WAT)
-
-**1. Ensaios interactivos executados no WhatsApp piloto e CRM (14:06–14:10 WAT — evidenciados em BD e logs):**
-- **Baseline `050` (`K050-20261220-A`, 14:06 WAT):** **PASS** — 1 mensagem inbound (14:06:44 WAT) → 1 única resposta automática (14:06:48 WAT), espelhada no CRM.
-- **Baseline `501` (`K501-20261220-A`, 14:07 WAT):** **PASS** — 1 mensagem inbound (14:07:43 WAT) → 1 única resposta automática (14:07:47 WAT), espelhada no CRM.
-- **Assumir conversa exclusivamente em `501` (`Clientes`):** **PASS** — estado «Atendimento humano» confirmado; mensagem `K501-20261220-PAUSA` (14:09:04 WAT) entregue e espelhada no CRM com **0 respostas automáticas** (confirmado em `laravel-2026-12-20.log` às 14:09:05 WAT: `Kiesse AI paused by human handoff; skipping auto-reply {"channel":"clientes"}`).
-- **Isolamento do canal `050` durante pausa do `501`:** **PASS** — mensagem `K050-20261220-ISOLAMENTO` (14:09:52 WAT) recebeu 1 única saudação às 14:10:05 WAT e foi espelhada no CRM.
-- **Devolver conversa à IA no `501`:** **PASS** — estado «IA activa» confirmado; mensagem `K501-20261220-RETOMA` (14:10:53 WAT) recebeu 1 única saudação às 14:10:57 WAT (estado sincronizado confirmado em `kiesse_channel_handoffs` e `kiesse_conversation_handoffs` às 14:10:28 WAT com `paused=false` / `manual_resume`).
-- **Ausência de duplicações (handoff/baseline):** **PASS nestes fluxos** (12/12 mensagens na janela 14:00–14:20 WAT pertencem exclusivamente à conversa piloto, sem respostas duplicadas). *Ainda por validar nas notificações interactivas de aprovação/recusa de reservas.*
-
-**2. Auditoria à anomalia reportada no Inbox (troca de conversa ao abrir pelo URL antes de confirmar handoff):**
-- **Supabase `public.kiesse_channel_handoffs`:** exactamente **1 registo** no total, exclusivamente da conversa piloto (`channel=clientes`, `paused=false`, `sync_status=confirmed`); **0 registos fora do piloto**.
-- **`mbanji.ao` `kiesse_conversation_handoffs`:** exactamente **1 registo** no total, exclusivamente do `<parceiro piloto autorizado>` (`channel=clientes`, `paused=0`, `reason=manual_resume`); **0 registos fora do piloto**.
-- **Supabase `public.conversations` (janela 14:00–14:25 WAT):** duas conversas fora do piloto tiveram apenas `updated_at` tocado às 14:05:36 e 14:07:33 WAT (`unread_count=0`, abertura passiva no Inbox), mantendo `human_handoff_at=NULL`, `human_handoff_by=NULL`, `assigned_agent_id=NULL` e `0` mensagens enviadas. **Conclusão:** zero alterações de handoff ou envios fora do piloto.
-
-**3. Preparação de 2 registos sintéticos de teste a `0 Kz` pendentes de decisão (para ensaio interactivo de aprovação e recusa):**
-- Inseridos directamente em `bc_bookings` e `bc_booking_availability_approvals` (sem eventos Eloquent, **0 mensagens expedidas**, **0 pagamentos**, **0 jobs**, sem afectar inventário real: alojamento interno `object_id=133` em estado `draft` a `0.00 Kz`, `vendor_id=7`, `customer_id=180` interno distinto do parceiro, datas distantes em Novembro 2027, `beforeCheckout` validado sem bloqueio):
-  - **Reserva `#1000127`** (`approval_id=41`, `2027-11-10` → `2027-11-12`, `0 Kz`, `status=processing` / `pending`) — reservada para **APROVAR** visualmente pelo operador no `050`.
-  - **Reserva `#1000128`** (`approval_id=42`, `2027-11-15` → `2027-11-17`, `0 Kz`, `status=processing` / `pending`) — reservada para **RECUSAR** visualmente pelo operador no `050`.
-- Consulta read-only de pendentes do `050` confirmou exactamente `[1000127, 1000128]`. Nenhuma decisão foi executada automaticamente.
+[... earlier output omitted: 776 lines, 115050 characters dropped from the start ...]
 
 **4. Integridade e itens ainda pendentes:**
 - **P3 DESACTIVADO** (`whatsapp_config=0` no workspace Mbanji `reserva@mbanji.ao`, `8/8` automações `is_active=false`, `mbanji.ao` único emissor Meta), ProxyPay produção `11367` / `g_proxypay_sandbox=""` intactos, backup Supabase preservado.
@@ -1773,3 +998,88 @@ Total inventariado em `modules/Whatsapp/`: **108 ficheiros PHP** (sem `.bak-*`),
 - **P3 Cutover:** OFF (`whatsapp_config = 0` no workspace Mbanji).
 - **Automações CRM:** `0/8` activas (`execution_count = 0`).
 - **Emissor único:** Mbanji nativa; **0** envios externos; **0** templates submetidos à Meta; **ProxyPay intacto**; **0** dados pessoais ou segredos expostos.
+
+---
+
+### 5.30 PASS Real A2, Consolidação A3 no CRM e Espelho Read-Only da Identidade Piloto A4 (21/12/2026)
+
+- **Data/hora (WAT):** 21/12/2026, `05:31–05:45 WAT`.
+- **Autorização:** Heitor Miguel (após validação real independente de A2).
+- **Pré-requisito permanente:** **CONFIGURAÇÃO PRIMEIRO** aplicado em A3 e A4.
+
+#### 1. Registo do Marco — Teste Interactivo Real A2 PASS
+
+- **Ensaio real independente (21/12/2026 às `05:31 WAT`):** após a expiração da sessão original às `05:23:30 WAT`, o comando `CONTA` enviado no WhatsApp `050` pelo `<parceiro piloto autorizado>` (`mbanji_user_id = 7`) devolveu resposta imediata com conta activa, telefone verificado mascarado, `1` anúncio e `11` reservas, **sem pedir novo OTP, e-mail ou link de login**.
+- **Estado A2:** **CONCLUÍDA E VALIDADA EM PRODUÇÃO PILOTO** (step-up mantido obrigatório para dados bancários e operações sensíveis).
+
+#### 2. Configuração Primeiro — O que foi Configurado vs Desenvolvido
+
+| Componente | Abordagem | Onde / Detalhe | Justificação |
+|---|---|---|---|
+| Arquivo reversível dos 2 flows duplicados Fase 4 | **Configuração** | Tabela `flows` no CRM (`status = 'archived'`) | Schema já suportava `'archived'`; confirmado `0` referências em todas as tabelas |
+| Alinhamento do rascunho P1 Parceiros à regra A2 + Menu 2.0 | **Configuração** | `flows` + `flow_nodes` (`cf614db4-98b6-4635-9059-8b3a4b2d526b`, `status = 'draft'`) | Reutiliza estrutura existente em rascunho sem activar |
+| Alinhamento do perfil de agente `parceiros` à regra A2 | **Configuração** | `kiesse_agent_profiles` (`profile_key = 'parceiros'`, `mode = 'test'`) | Mantém instruções de teste coerentes com A2 e Menu 2.0 |
+| Limpeza de keywords de teste nas automações | **Configuração** | `automations` (`trigger_config.keywords = []`, `is_active = false`) | Remove triggers de debug preservando `0/8` automações OFF |
+| Espelho read-only de identidade verificada do parceiro (`kiesse_partner_identities`) + API HMAC | **Desenvolvimento mínimo** | `wacrm` `main` commit `f9577a6c` (migração `082` + `/api/kiesse/partner-identity/sync`) | `contacts` é editável por agentes na UI/API; a lacuna real exigia isolamento read-only (RLS + grants), índice único de telefone activo para dedup/conflito e validação anti-PII/credenciais, reutilizando a autenticação HMAC nativa de `native-mirror.ts` |
+| Mbanji nativa (`bc-cms`) | **Zero alterações em produção** | Reutilizado `KiessePartnerIdentityService::resolve()` em modo leitura | Mantém Mbanji como motor único de negócio, identidade e pagamentos; envios legados intactos nesta fase |
+
+#### 3. A3 — Configurações Efectivamente Realizadas no CRM (100% Reversíveis, Tudo OFF/Rascunho)
+
+- **Backup pré-alteração:** `/workspace/mbanji-backups/crm-a3-a4-pre-20261221.json` (`78 039 bytes`, `chmod 600`; backup base `supabase-wacrm-20261220.sql.gz` preservado intacto).
+- **Verificação de integridade referencial pré-arquivo:** `0` referências encontradas aos 2 UUIDs da Fase 4 em `automations`, `automation_steps`, `flow_runs`, `flow_nodes` de outros flows, `webhook_endpoints` e `kiesse_agent_profiles`.
+- **Flows arquivados reversivelmente (`status: draft → archived`):**
+  1. `09ba95fc-5eec-4d4c-a7f6-92ac495b944c` — *Kiesse Clientes — Triagem e reservas* (`trigger_type = keyword`)
+  2. `6ea76878-8b83-4d78-b920-b31f6c95fa2a` — *Kiesse Parceiros — Autenticação e operações* (`trigger_type = keyword`)
+- **4 Flows P1 mantidos rigorosamente em `draft` (`trigger_type = manual`, `0` execuções):**
+  1. `8b218bc6-8b40-4372-851c-e1fba665d32c` — *Kiesse Clientes — Boas-vindas e Triagem*
+  2. `ed0b0d6f-8258-42c6-aea4-3292a5ed9234` — *Kiesse Clientes — Descoberta, Pedido de Reserva e Pagamento*
+  3. `cf614db4-98b6-4635-9059-8b3a4b2d526b` — *Kiesse Parceiros — Boas-vindas e Autenticação* (**actualizado em rascunho** nos nós `welcome`, `sessao`, `ask_email`, `handoff_auth`, `menu` e `handoff_anuncios` para reflectir a regra **A2** e o Menu Parceiros 2.0)
+  4. `4f645ee0-380b-401a-94d5-94169c1fb468` — *Kiesse Parceiros — Aprovação/Recusa de Reserva e Operação*
+- **Verificação de templates nos flows P1:** `0` referências a templates inexistentes ou de WABA errada; mapeamento dos 43 templates sincronizados e dos 22 emissores nativos da secção `5.29` consolidado por canal (`501` Clientes vs `050` Parceiros) **sem alterar produção nem desactivar envios legados agora**.
+- **Limpeza de keywords de teste nas automações (mantendo `0/8` OFF):**
+  - `411a3c16-878f-4b33-b89b-1530e85b46aa` (*Kiesse — Triagem de novos pedidos*): `keywords: ["kiesse-pedido-teste"] → []`, `is_active = false`.
+  - `50f9269b-139a-4247-b652-f9293a28f713` (*Kiesse Parceiros — Triagem de pedidos*): `keywords: ["kiesse-parceiro-pedido-teste"] → []`, `is_active = false`.
+
+#### 4. A4 — Espelho Read-Only da Identidade do Parceiro Piloto no CRM
+
+- **Commit em `hjmiguel/wacrm` `main`:** `f9577a6c86ce614ed4aed170c989e148f761a0ea`.
+- **Migração aplicada (aditiva):** `supabase/migrations/082_kiesse_partner_identities.sql` — cria `public.kiesse_partner_identities` com:
+  - **Campos estritamente permitidos:** `mbanji_user_id`, `name`, `verified_phone_e164`, `approval_status` (`active | revoked | inactive`), `permissions` (allowlist de 7 permissões de parceiro, sem privilégios admin), `source = 'mbanji'`, `read_only = true`, `verified_at`, `synced_at`, `revoked_at`, `revoked_reason` e ligação opcional `contact_id` ao contacto espelhado existente.
+  - **Proibições aplicadas no parser e schema:** rejeição explícita (`HTTP 422`) de qualquer campo sensível (`password`, `password_hash`, `iban`, `bank_details`, `token`, `otp`, etc.) ou permissão administrativa (`admin`, `administrator`, `superadmin`, `*`).
+  - **Deduplicação e conflito fail-closed:** `UNIQUE (account_id, mbanji_user_id)` + índice único parcial `kiesse_partner_identities_active_phone_uidx` em `(account_id, verified_phone_e164) WHERE approval_status = 'active' AND revoked_at IS NULL` (`HTTP 409 phone_conflict`).
+  - **Read-only no CRM:** `REVOKE ALL` para `public/anon/authenticated`, `GRANT SELECT` apenas a `authenticated` com RLS por `account_id`, `GRANT SELECT, INSERT, UPDATE` apenas a `service_role` (sem `DELETE`); na API `/api/kiesse/partner-identity/sync`, `PUT/PATCH/DELETE` devolvem `405 read_only_mirror` e `POST` exige assinatura HMAC válida (`X-Kiesse-Timestamp` + `X-Kiesse-Signature`).
+- **Sincronização executada (apenas piloto):**
+  - Registo criado/verificado para `<parceiro piloto autorizado>` (`mbanji_user_id = 7`, `id = 8f9139c2-6fa2-4415-b151-abaf3393cc17`, ligado ao `contact_id = 12e6af61-de6b-4644-97c5-a019a84206a4`, `approval_status = active`, `read_only = true`, `7` permissões de parceiro, `0` campos sensíveis).
+  - **Isolamento confirmado:** exactamente `1` linha total em `kiesse_partner_identities`; nenhum outro parceiro ou cliente foi importado.
+
+#### 5. Evidências de Testes & Verificação de Invariantes
+
+- **Vitest + TypeScript (`wacrm`):** **`10/10` ficheiros, `59/59` testes PASS** (`src/lib/kiesse` + `src/app/api/kiesse`) + `npx tsc --noEmit` limpo.
+- **Testes em vivo no PostgreSQL/Supabase (A4):**
+  - **Idempotência / Dedup:** upsert repetido `2x` manteve exactamente `1` registo sem duplicação.
+  - **Conflito de telefone activo:** inserção de outro `mbanji_user_id` com o mesmo número activo bloqueada por `unique_violation` (`conflict_blocked = t`).
+  - **Coerência e revogação isolada:** `approval_status = 'revoked'` sem `revoked_at` bloqueado por `check_violation` (`revoke_check_blocked = t`); simulação isolada de revogação com limpeza de permissões validada e revertida por rollback (`revoke_isolated_ok = t`), mantendo o piloto activo.
+  - **Read-only no CRM:** sob `ROLE authenticated`, `INSERT`, `UPDATE` e `DELETE` bloqueados com `insufficient_privilege` (`ro_insert_blocked = t`, `ro_update_blocked = t`, `ro_delete_blocked = t`).
+- **Invariantes finais confirmados:**
+  - `https://mbanji.ao` → `HTTP 200`; `https://crm.mbanji.ao/api/health` → `HTTP 200`.
+  - `whatsapp_config = 0` (P3 OFF); `0/8` automações activas; `4` flows `draft`, `2` `archived`, `0` `active`; `0` `flow_runs`; `ai_configs.is_active = false`.
+  - ProxyPay intacto (`g_proxypay_enable = 1`, entidade `11367`, `g_proxypay_sandbox = ""`); flags `kiesse_partners_v2_enabled = 1` restritas ao piloto; `0` mensagens externas enviadas e `0` templates submetidos à Meta.
+
+#### 6. Pré-validação Read-Only do Sync Geral (Aguardando Aprovação — NÃO Executado)
+
+Auditoria read-only em `mbanji.ao` (apenas contagens, sem leitura nem cópia de dados de terceiros):
+- **Parceiros (`role = vendor`) totais na base:** `22` (todos `status = publish`, `deleted_at IS NULL`).
+- **Contas administrativas excluídas automaticamente:** `1` (`role = administrator`).
+- **Parceiros activos com telefone preenchido no cadastro:** `22`.
+- **Parceiros com telefone formalmente verificado em `kiesse_partner_verified_phones`:** `1` (exactamente o parceiro piloto; `0` duplicados, `0` revogados).
+- **Parceiros com telefone apenas preenchido (NÃO verificado formalmente):** `21` — pela regra de segurança, **não podem ser sincronizados como verificados** até concluírem verificação formal na Mbanji (ou serem sincronizados por evento no momento em que concluírem a verificação inicial).
+- **Plano proposto para aprovação posterior do Heitor:** após aprovação, activar sync incremental orientado a eventos Mbanji → CRM (`POST /api/kiesse/partner-identity/sync`) disparado apenas quando um parceiro conclui verificação formal de telefone, altera telefone ou sofre revogação/desactivação na Mbanji (com pré-validação `--dry-run` obrigatória antes de qualquer lote).
+
+#### 7. Procedimento Exacto de Rollback (A3 & A4)
+
+- **Rollback A3 (imediato em SQL a partir de `/workspace/mbanji-backups/crm-a3-a4-pre-20261221.json`):**
+  1. Restaurar os 2 flows Fase 4 para `draft`: `UPDATE flows SET status = 'draft' WHERE id IN ('09ba95fc-5eec-4d4c-a7f6-92ac495b944c','6ea76878-8b83-4d78-b920-b31f6c95fa2a');`
+  2. Restaurar o JSON anterior dos 6 nós de `cf614db4-98b6-4635-9059-8b3a4b2d526b`, `kiesse_agent_profiles` (`parceiros`) e `trigger_config.keywords` das 2 automações a partir do ficheiro de backup.
+- **Rollback A4:**
+  1. Código CRM: `git revert f9577a6c86ce614ed4aed170c989e148f761a0ea` em `hjmiguel/wacrm` `main`.
+  2. Dados/Tabela aditiva: `DROP TABLE IF EXISTS public.kiesse_partner_identities;` (sem impacto em `contacts`, `conversations`, `flows` ou `mbanji.ao`).
