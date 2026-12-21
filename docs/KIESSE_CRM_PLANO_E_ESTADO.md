@@ -1596,3 +1596,32 @@ Ensaio independente executado pelo Heitor no WhatsApp do `<parceiro piloto autor
 - **Backups preservados no servidor:** sufixo `.bak-20261221-parceiros20` nos 7 ficheiros alterados (`Routes/web.php`, `SettingClass.php`, `KiesseSettingsManager.php`, `PartnerReservationCommands.php`, `KiessePartnerTools.php`, `KiessePartnerAgentService.php`, `whatsapp.blade.php`).
 - **Rollback imediato (nível 1 — < 5 segundos, sem tocar em código):** em `Admin → Settings → Whatsapp Settings`, desmarcar `kiesse_partners_v2_enabled = 0` (ou limpar `kiesse_partners_v2_pilot_allowlist`). O canal `050` regressa de imediato ao comportamento anterior, mantendo as tabelas aditivas inactivas e intactas.
 - **Rollback completo de código (nível 2, se necessário):** em `~/domains/mbanji.ao/bc-cms`, executar `git revert --no-edit e3e36df` (ou restaurar os 7 `.bak-20261221-parceiros20` e remover os 3 ficheiros novos) seguido de `php artisan route:clear && php artisan view:clear`.
+
+---
+
+### 5.28 — Kiesse Parceiros 2.0: acesso contínuo sem re-autenticação repetida para telefone formalmente verificado (21/12/2026)
+
+#### 1. Causa raiz auditada no ensaio piloto (`05:07–05:08 WAT`)
+
+- No ensaio real do `<parceiro piloto autorizado>`, `MENU` (`05:07:38 WAT`) foi respondido sem pedido de login porque, com `kiesse_partner_whatsapp_auth.authenticated_until` expirado (`04:29:07 WAT`), o atalho determinístico foi ignorado e o pedido caiu no LLM conversacional (que listou opções sem invocar ferramentas protegidas).
+- Logo de seguida, `CONTA` (`05:07:55 WAT`) invocou `consultar_conta_parceiro` e bateu em `KiessePartnerTools::authenticated()`, que exigia exclusivamente a sessão de 15 minutos (`authenticated_until`), disparando novo link por e-mail (`05:08:07 WAT`, confirmado às `05:08:30 WAT`).
+
+#### 2. Alteração mínima aplicada na Mbanji nativa (`bc-cms`, commit local `1f772fe`)
+
+- **Configuração Primeiro:** reutilizadas integralmente as 4 flags existentes (`kiesse_partners_v2_enabled = 1`, `kiesse_partners_v2_pilot_allowlist = <parceiro piloto autorizado>`, `kiesse_partners_v2_panel_link_ttl_minutes = 10`, `kiesse_partners_v2_stepup_ttl_minutes = 15`), sem criar chaves redundantes. Rollout global permanece OFF, P3 cutover OFF (`whatsapp_config = 0`), `0/8` automações activas e `whatsapp_handoff_number` vazio.
+- **Backups preservados:** sufixo `.bak-20261221-parceiros20-no-reauth` nos ficheiros alterados.
+- **Alterações (3 ficheiros, +55 / -5 linhas):**
+  1. `KiessePartnerTools.php`: `authenticated()` passa a reconhecer continuamente o parceiro piloto cuja identidade 1-para-1 e verificação formal em `kiesse_partner_verified_phones` estejam válidas (`KiessePartnerIdentityService::resolve($phone)['ok'] === true`), mesmo com `authenticated_until` expirado (> 15 min) ou `NULL`. `startAuth()` mantém a capacidade de emitir desafio OTP/link dedicado a **step-up** (`startAccessForStepUp()`) quando `hasValidStepUp()` está expirado, e `authStatus()` devolve o estado real de verificação e step-up.
+  2. `PartnerReservationCommands.php`: `handle()` (`list`, `preview`, `decide`) reconhece o parceiro piloto formalmente verificado sem repetir e-mail/OTP, preservando integralmente a confirmação explícita em 2 passos (`SIM CONFIRMAR #id` / `SIM RECUSAR #id`); adicionado `startAccessForStepUp()` com rate-limit existente.
+  3. `KiessePartnerAgentService.php`: `deterministic()` alinha botões de reserva com o estado verificado 2.0 (mantendo confirmação explícita) e `systemPrompt()` instrui o modelo a nunca pedir login/OTP para funções normais quando já autenticado, reservando `iniciar_autenticacao_parceiro` estritamente para `STEP_UP_REQUIRED` (dados/alterações bancárias, credenciais e operações sensíveis) ou `AUTENTICACAO_NECESSARIA`.
+- **Protecções preservadas (fail-closed):** telefone meramente preenchido no perfil (`users.phone`/`users.whatsapp_phone`) sem registo formal activo em `kiesse_partner_verified_phones` nunca é aceite; identidade vem exclusivamente do remetente `from` autenticado pelo webhook Meta (nunca texto do chat); conflitos/contas duplicadas, revogação, alteração de número, contas inactivas/não aprovadas (`status != publish`) e contas administrativas continuam estritamente bloqueadas.
+- **Espelho no CRM:** avaliado `KiesseMessageMirror` — o CRM já espelha mensagens e estados do canal `parceiros` por `contact_phone` E.164 sem criar contas independentes nem copiar dados sensíveis; a Mbanji nativa permanece como fonte única de verdade da identidade e verificação de telefone, sem necessidade de alterar o CRM.
+
+#### 3. Evidências de testes isolados (`DB::rollBack()`, `Http::fake()`, `Mail::fake()`)
+
+- **29/29 PASS (0 falhas, 0 chamadas HTTP reais, 0 e-mails enviados):**
+  - Sessão de 15 min expirada (`authenticated_until = -2h` e `NULL`) com parceiro piloto verificado (`testAuthenticated = false`): `MENU`, `CONTA`, `PAINEL`, `listar_reservas_parceiro`, `listar_propriedades_parceiro`, `consultar_receitas_parceiro` e comando nativo `RESERVAS` passam sem qualquer pedido de e-mail ou OTP.
+  - **Step-up preservado:** `consultar_dados_bancarios_parceiro` bloqueado (`STEP_UP_REQUIRED`) com step-up expirado; `iniciar_autenticacao_parceiro` dispara desafio `step_up = true`; com step-up fresco, devolve resumo mascarado.
+  - **Telefone não verificado no perfil:** bloqueado (`phone_not_verified` / `AUTENTICACAO_NECESSARIA`).
+  - **Fail-closed & isolamento:** revogação, conta `draft` (não aprovada), contas duplicadas, alteração de número (revoga verificação + links), isolamento de reserva de terceiro, confirmação explícita de preço, anti-replay (`410`), reservas piloto anteriores intactas e `https://mbanji.ao` → `HTTP 200`.
+- **Rollback imediato:** `kiesse_partners_v2_enabled = 0` no painel (ou `git revert --no-edit 1f772fe`).
