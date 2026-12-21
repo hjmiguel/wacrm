@@ -1,0 +1,31 @@
+# Plano actualizado — Mbanji / CRM / Kiesse — 21-12-2026
+
+## Decisão e configuração primeiro
+- Mbanji é a fonte oficial de contas de clientes, parceiros, reservas e pagamentos. CRM é o acompanhamento comercial. Nunca criar uma conta autenticável no CRM.
+- Mbanji 4.0.2: registo activo, função Customer, verificação de email obrigatória, email para cliente e administrador activos; manter essas configurações. O painel Whatsapp Settings retornou erro de servidor na auditoria; corrigir antes de alterar configuração.
+- IdentityService existente: userForPhone(), verifyOtp(), requestSiteLink(), sendSiteLinkForPhone(), entre outros. Reutilizar a normalização, detecção de conflitos, controlo de posse do telefone e confirmação de email. Não considerar um telefone escrito pelo interlocutor como prova de posse. A criação deve usar o registo nativo e não INSERT directo em users. Solicitar dados necessários no 501 e não inventar nomes/emails. Não voltar a pedir dados verificados.
+- CRM: pipeline genérico vazio; Kiesse Clientes tinha cinco reservas internas; Kiesse Parceiros sete. Configurar vista principal de reservas se suportada; confirmar dados comerciais no CRM e recuperar histórico de forma idempotente e sem reenvio.
+- Encaminhamento humano e todas as notificações operacionais ao parceiro devem ter cópia/resumo relevante para +244 976 098 504. Usar configurações e templates nativos, emissor único Mbanji, sem replicar/reenviar mensagens privadas desnecessárias, sem OTP, links de login ou segredos. Registar evento no CRM e estado de entrega. Não activar automações P3.
+- Cada pedido entra em Novo pedido antes de reserva formal; chave de pedido estável e posteriormente associada à reserva Mbanji. Reutilizar booking webhook, quote_event e os pipelines existentes. Corrigir apenas se os eventos existentes não derem cobertura; não criar dupla entidade. Valor correcto em AOA, datas, nome, estado e canal.
+- O preview da PR #18 compila, mas o Supabase wacrm apresenta apenas main Production; não testar contra a produção. Separar MySQL dev, Supabase de teste, ambiente/credenciais Meta e ProxyPay sandbox. Não assumir que domínio preview é isolamento de dados.
+
+## Fluxo alvo
+1. Recepção WhatsApp 501 autenticada pelo webhook; procurar telefone normalizado na Mbanji. Um único perfil com número validado permite uso do nome; não divulgar dados privados até cumprir as regras de acesso.
+2. Desconhecido: pedir nome, email quando necessário, consentimento/aceitação de termos conforme registo existente; manter contacto provisório espelhado no CRM. Guiar o cliente pelo registo nativo na Mbanji e verificação. Não criar email fictício nem senha partilhada.
+3. Depois do registo, produzir evento oficial de cadastro após commit. Apenas conta activa e telefone efectivamente verificado podem ligar o contacto. Pending/revoked guardam estado sem vincular identidade activa. Mbanji user ID é estável; nunca conta pelo nome nem por email isolado. Não pedir login novamente só para identificar o contacto; dados privados continuam protegidos pelas regras Mbanji.
+4. CRM recebe evento assinado; liga contacto provisório por phone_normalized, normaliza nome oficial (único titular confirmado), conserva histórico, etiquetas e número. Não reatribuir conversas a outro titular automaticamente. Se conflito, revisão humana, não adivinhar.
+5. Solicitação gera oportunidade, equipa comercial acompanha e copia operacionalmente comunicações 050 para 504. Aprovação antes da referência; recusa sem cobrança; pagamento confirmado pela Mbanji. Verificar cada etapa e ausência de duplicados.
+
+## Código preparado no workspace (não publicado)
+- Migração 084 após 083 da PR #18: cadastro de clientes, vínculo histórico de contactos, isolamento de tenant, revisão monotónica, sem envio de WhatsApp ou autorização de sessão.
+- POST /api/kiesse/customer-directory/sync: reutiliza configuração e verificação de assinatura native-mirror v1; valida tipo de evento, campos e piloto. KIESSE_CUSTOMER_DIRECTORY_ENABLED=false por omissão. KIESSE_CUSTOMER_DIRECTORY_PILOT_ID deve ser configurado com o ID oficial do cliente piloto confirmado na base de teste; não assumir ID=7 nem usar o ID de parceiro sem verificar. Sem modo global no código desta fase.
+- Testes Vitest escritos, não executados com dependências reais. Foram executados 24 checks locais de parser e escopo, 13 checks de API com implementação real HMAC da branch main e DB mockado. SQL ainda não executado; confirmar disponibilidade da migração 084, schema e triggers antes de aplicar. Revisar possíveis triggers que geram automação em INSERT/UPDATE contacts. Alteração de número exige revisão de histórico, não alterar conversa de terceiros.
+- Falta integrar produtor no evento de registo/verificação/alteração/revogação real na Mbanji. Auditar o fluxo nativo completo antes de alterar código; reutilizar o serviço de mirror, outbox/retry e revisão durável. Não escutar texto de chat como autorização de cadastro. Não instalar cron sem validar. Falta implementar/configurar cópia comercial universal e entrada de novos pedidos após inventário completo.
+- Sem modo all, merge ou deploy de produção. As 8 automações e P3 permanecem off.
+
+## Teste piloto e gate
+1. Verificar bases e credenciais isoladas, ambiente sem envios reais para clientes terceiros, fixtures sem dados de outros clientes. Confirmar registo existente no dev.
+2. PHP lint dos hooks nativos; build/TypeScript e Vitest completos no CRM; migration SQL real em base de teste, RLS e RPC service_role, rollback e monitorização.
+3. Cliente existente: só cumprimentar pelo nome confirmado. Cliente novo: registo nativo, confirmação, evento com ID e contacto CRM. Repetir evento e cadastro, confirmar 1 conta/1 contacto. Mesmo número com titulares diferentes: bloquear e encaminhar. Mudança de telefone, suspensão/revogação e replay não devem expor histórico nem conceder login.
+4. Solicitar reserva sem pagamento real: cartão Novo pedido, associação à reserva, avisos 050 e 504 uma vez, aprovar/recusar, confirmação CRM no 501; validar nome e montante.
+5. Confirmar P3 desactivado e oito automações inactivas; regressão e zero mensagens duplicadas. Somente após aprovação real do piloto: PR de activação controlada e sincronização permanente das contas; cron ou evento nativo, nunca dois produtores independentes. Não activar P3.
