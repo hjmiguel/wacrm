@@ -57,6 +57,10 @@ export async function POST(request: Request) {
     return Response.json({ error: 'unauthorized' }, { status: 401 })
   const event = parsePartnerDirectoryEvent(raw)
   if (!event) return Response.json({ error: 'invalid_event' }, { status: 422 })
+  // This branch is pilot-only. Broad partner imports require a separately reviewed release.
+  const pilotId = process.env.KIESSE_PARTNER_DIRECTORY_PILOT_ID
+  if (!pilotId || !/^[1-9][0-9]{0,9}$/.test(pilotId) || String(event.mbanji_user_id) !== pilotId)
+    return Response.json({ error: 'outside_pilot' }, { status: 403 })
 
   try {
     const { data, error } = await supabaseAdmin().rpc('sync_kiesse_partner_directory', {
@@ -65,7 +69,7 @@ export async function POST(request: Request) {
       p_email: event.email, p_approval_status: event.approval_status,
     })
     if (error || !data) return Response.json({ error: 'directory_unavailable' }, { status: 503 })
-    if (data.result === 'revision_conflict' || data.result === 'phone_conflict')
+    if (['revision_conflict', 'phone_conflict', 'contact_conflict'].includes(data.result))
       return Response.json(data, { status: 409 })
     return Response.json(data)
   } catch { return Response.json({ error: 'directory_unavailable' }, { status: 503 }) }
