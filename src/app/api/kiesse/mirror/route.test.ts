@@ -46,6 +46,8 @@ describe('POST /api/kiesse/mirror', () => {
     process.env.KIESSE_MIRROR_SECRET = SECRET
     process.env.KIESSE_MIRROR_ACCOUNT_ID = ACCOUNT_ID
     process.env.KIESSE_MIRROR_PHONE_NUMBER_IDS = PHONE_ID
+    process.env.KIESSE_MIRROR_PILOT_PHONE = '+244900000001'
+    process.env.KIESSE_MIRROR_PILOT_QUOTE_HASH = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
   })
 
   afterEach(() => {
@@ -112,6 +114,7 @@ describe('POST /api/kiesse/mirror', () => {
 
   it('handles idempotent replay of quote_event without error', async () => {
     const nowIso = new Date().toISOString()
+    process.env.KIESSE_MIRROR_PILOT_QUOTE_HASH = 'abcdef0123456789abcdef0123456789'
     rpcMock.mockResolvedValueOnce({
       data: {
         ok: true,
@@ -143,6 +146,30 @@ describe('POST /api/kiesse/mirror', () => {
     const json = await res.json()
     expect(json.deduplicated).toBe(true)
     expect(rpcMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects signed non-pilot messages before any database call', async () => {
+    const message = {event_type:'message',phone_number_id:PHONE_ID,wamid:'wamid.outside',contact_phone:'+244900000002',
+      direction:'inbound',text:'Outside pilot',created_at:new Date().toISOString(),ai_generated:false}
+    const res = await POST(makeSignedRequest(message))
+    expect(res.status).toBe(403)
+    expect(rpcMock).not.toHaveBeenCalled()
+    expect(fromMock).not.toHaveBeenCalled()
+  })
+  it('rejects signed quotes whose source hash is outside the pilot', async () => {
+    const res = await POST(makeSignedRequest({event_type:'quote_event',schema_version:1,phone_number_id:PHONE_ID,
+      action:'booking_requested',quote_id:'qt_outside',category:'hotel',object_id:14,channel:'whatsapp_viewer',
+      contact_phone_hash:'f'.repeat(64),occurred_at:new Date().toISOString()}))
+    expect(res.status).toBe(403)
+    expect(rpcMock).not.toHaveBeenCalled()
+    expect(fromMock).not.toHaveBeenCalled()
+  })
+  it('fails closed when the pilot phone is not configured', async () => {
+    delete process.env.KIESSE_MIRROR_PILOT_PHONE
+    const res=await POST(makeSignedRequest({event_type:'status',phone_number_id:PHONE_ID,wamid:'wamid.unknown',
+      status:'delivered',created_at:new Date().toISOString()}))
+    expect(res.status).toBe(403)
+    expect(rpcMock).not.toHaveBeenCalled()
   })
 
   it('rejects invalid HMAC signature with 401', async () => {
