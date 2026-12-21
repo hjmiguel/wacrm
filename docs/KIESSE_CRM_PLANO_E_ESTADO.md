@@ -1625,3 +1625,151 @@ Ensaio independente executado pelo Heitor no WhatsApp do `<parceiro piloto autor
   - **Telefone não verificado no perfil:** bloqueado (`phone_not_verified` / `AUTENTICACAO_NECESSARIA`).
   - **Fail-closed & isolamento:** revogação, conta `draft` (não aprovada), contas duplicadas, alteração de número (revoga verificação + links), isolamento de reserva de terceiro, confirmação explícita de preço, anti-replay (`410`), reservas piloto anteriores intactas e `https://mbanji.ao` → `HTTP 200`.
 - **Rollback imediato:** `kiesse_partners_v2_enabled = 0` no painel (ou `git revert --no-edit 1f772fe`).
+
+---
+
+### 5.29 — Plano Híbrido A1–A9: Inventário Read-Only de Mensagens Mbanji (A1) & Cruzamento CRM (A3) (21/12/2026)
+
+Auditoria estritamente **read-only** sobre a Meta Graph API (ambas as WABAs), o código/configuração da Mbanji nativa (`bc-cms`) e o workspace Mbanji no CRM (`wacrm` / Supabase), sem alterações em produção, sem submissão de templates à Meta, sem envios externos e sem tocar no ProxyPay.
+
+#### 1. Fase A1 — Inventário de Templates Meta (por WABA e Canal)
+
+- **Resumo quantitativo Meta:** **44 templates** no total entre as 2 WABAs — **41 na WABA Clientes `501`** (**40 `APPROVED`**, **1 `REJECTED`**) e **3 na WABA Parceiros `050`** (**3/3 `APPROVED`**).
+
+##### 1.1 WABA Clientes `501` (41 templates: 40 `APPROVED`, 1 `REJECTED`)
+
+| Template Meta | Categoria | Idioma | Estado | Variáveis | Botões | Referência no código/config Mbanji |
+|---|---|---|---|---|---|---|
+| `kiesse_booking_approved_multicaixa` | UTILITY | pt_PT | APPROVED | `{{1}}..{{7}}` | — | `KiesseClientDecisionNotifier`, `whatsapp.blade.php` |
+| `kiesse_booking_declined_or_expired` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | `KiesseClientDecisionNotifier`, `whatsapp.blade.php` |
+| `kiesse_handoff_alert` | UTILITY | pt_PT | APPROVED | `{{1}}..{{3}}` | — | `PaymentProofNotifier` |
+| `booking_created` | UTILITY | pt_PT | APPROVED | `{{1}}..{{5}}` | — | `SendWhatsappBookingListen` |
+| `payment_confirmed` | UTILITY | pt_PT | APPROVED | `{{1}}..{{3}}` | — | `SendWhatsappUpdateBookingListen` |
+| `payment_pending` | UTILITY | pt_PT | APPROVED | `{{1}}..{{3}}` | — | `WhatsappSendPaymentFollowups` |
+| `checkin_reminder` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | `WhatsappSendCheckinCheckoutReminders` |
+| `checkout_reminder` | UTILITY | pt_PT | APPROVED | `{{1}}..{{2}}` | — | `WhatsappSendCheckinCheckoutReminders` |
+| `post_stay_review` | UTILITY | pt_PT | APPROVED | `{{1}}..{{2}}` | URL: Deixar avaliação | `WhatsappSendReviewRequests` |
+| `host_booking_created` *(legado host na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}..{{8}}` | URL: Ver Propriedade | `SendWhatsappBookingListen` |
+| `host_payment_confirmed` *(legado host na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}..{{9}}` | URL: Ver Propriedade; URL: Gerenciar Reservas | `SendWhatsappUpdateBookingListen` |
+| `host_checkin_reminder_v6` *(legado host na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}..{{5}}` | — | `WhatsappSendCheckinCheckoutReminders` |
+| `host_payment_expired_cancelled` *(legado host na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}..{{11}}` | URL: Gerenciar Reservas | Sem chamada activa |
+| `host_post_stay_review` *(legado host na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}..{{5}}` | URL: Avaliar Hóspede | Sem chamada activa |
+| `host_account_created` *(legado host na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}` | URL: Definir senha | Sem chamada activa |
+| `host_password_set` *(legado host na 501)* | UTILITY | pt_PT | APPROVED | — | — | Sem chamada activa |
+| `kiesse_availability_customer_pending` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `kiesse_availability_customer_approved` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `kiesse_availability_customer_rejected` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `kiesse_availability_customer_expired` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `kiesse_availability_partner_request` *(parceiro na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `kiesse_availability_partner_reminder` *(parceiro na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `kiesse_availability_partner_expired` *(parceiro na 501)* | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `payment_expiring_reminder` | UTILITY | pt_PT | APPROVED | `{{1}}..{{9}}` | — | Sem chamada activa |
+| `payment_expired_cancelled` | UTILITY | pt_PT | APPROVED | `{{1}}..{{10}}` | URL: Ver Propriedades | Sem chamada activa |
+| `checkin_done` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `otp_login` | AUTHENTICATION | pt_PT | APPROVED | `{{1}}` | URL: Copiar código | Sem chamada activa (`kiesse_otp_template` vazio) |
+| `events_optin_request` | MARKETING | pt_PT | APPROVED | `{{1}}` | QUICK_REPLY (2) | Sem chamada activa |
+| `events_subscription_confirmed` | UTILITY | pt_PT | APPROVED | — | — | Sem chamada activa |
+| `events_tomorrow_reminder` | UTILITY | pt_PT | APPROVED | `{{1}}..{{3}}` | URL: Ver evento | Sem chamada activa |
+| `events_discover_upcoming` | MARKETING | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada activa |
+| `events_digest_item` | MARKETING | pt_PT | APPROVED | `{{1}}..{{4}}` | URL: Ver evento | Sem chamada activa |
+| `events_digest_item_img` *(header IMAGE)* | MARKETING | pt_PT | APPROVED | `{{1}}..{{4}}` | URL: Ver evento | Sem chamada activa |
+| `events_digest_closing` | MARKETING | pt_PT | APPROVED | `{{1}}..{{2}}` | — | Sem chamada activa |
+| `events_weekly_digest_intro` | MARKETING | pt_PT | APPROVED | `{{1}}` | URL: Ver eventos | Sem chamada activa |
+| `events_weekly_digest_rest` | MARKETING | pt_PT | APPROVED | `{{1}}` | — | Sem chamada activa |
+| `events_week_intro` | MARKETING | pt_PT | APPROVED | `{{1}}..{{3}}` | — | Sem chamada activa |
+| `events_week_item_v2` | MARKETING | pt_PT | APPROVED | `{{1}}..{{4}}` | URL: Ver evento | Sem chamada activa |
+| `events_week_closing` | MARKETING | pt_PT | APPROVED | `{{1}}..{{2}}` | — | Sem chamada activa |
+| `events_week_item` | MARKETING | pt_PT | **REJECTED** (`INVALID_FORMAT`) | `{{1}}..{{4}}` | URL: Ver evento | Substituído por `events_week_item_v2` |
+| `hello_world` | UTILITY | en_US | APPROVED | — | — | Template padrão Meta (não usado) |
+
+##### 1.2 WABA Parceiros `050` (3 templates: 3/3 `APPROVED`)
+
+| Template Meta | Categoria | Idioma | Estado | Variáveis | Botões | Referência no código/config Mbanji |
+|---|---|---|---|---|---|---|
+| `kiesse_partner_new_booking` | UTILITY | pt_PT | APPROVED | `{{1}}..{{5}}` | QUICK_REPLY: Ver pedidos pendentes | `config/kiesse_channels.php`, `config/kiesse_mirror.php`, `KiessePartnerWorker` |
+| `kiesse_partner_approval_reminder` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada directa ainda (pronto a configurar) |
+| `kiesse_partner_payment_confirmed` | UTILITY | pt_PT | APPROVED | `{{1}}..{{4}}` | — | Sem chamada directa ainda (pronto a configurar) |
+
+#### 2. Fase A1 — Inventário de Textos Dinâmicos Nativos na Mbanji (12 categorias, 22 classes emissoras)
+
+Total inventariado em `modules/Whatsapp/`: **108 ficheiros PHP** (sem `.bak-*`), com **22 classes/serviços/comandos** que emitem mensagens WhatsApp (incluindo 3 comandos em `app/Console/Commands/`):
+
+| # | Categoria | Classe / Serviço | Canal | Gatilho | Finalidade & Variáveis | Estado actual |
+|---|---|---|---|---|---|---|
+| 1 | **Menus / carrosséis / botões / links** | `AgentService`, `ClientLinkButtons`, `OfferImageSender`, `QuoteViewerCarousel`, `KiessePartnerAgentService`, `KiessePartnerPanelLinkService` | `501` / `050` | Pesquisa de ofertas, revisão de pré-reserva, `MENU`, `PAINEL` | Imagens de ofertas, links `/kiesse/cotacao/{token}`, botões `Confirmar pedido`/`Alterar`/`Cancelar`, menu 2.0 de 8 opções, link single-use `/kiesse/parceiro/acesso/{token}` | Activo (`501`) / Piloto `050` |
+| 2 | **Boas-vindas** | `AgentService`, `KiessePartnerAgentService`, `SendUserWelcomeWhatsapp`, `KiesseChannelRouter` | `501` / `050` | 1.ª mensagem inbound, registo de novo utilizador, parceiro a escrever no `501` | Saudação Kiesse Clientes/Parceiros, redireccionamento de parceiros do `501` para o `050`; template `kiesse_welcome_template` (actualmente vazio) | Activo (`kiesse_welcome_enabled = 1`, template vazio) |
+| 3 | **Autenticação** | `PartnerReservationCommands`, `KiessePartnerIdentityService`, `KiessePartnerTools`, `IdentityService`, `KiesseAccessController` | `050` / `501` | Parceiro não verificado, conflito/revogação, pedido de dados bancários (step-up), login web | Reconhecimento contínuo para telefone formalmente verificado (A2); OTP 6 dígitos / link e-mail, rate-limit diário, step-up TTL 15 min, bloqueio fail-closed | Activo / Piloto 2.0 (configurável no painel) |
+| 4 | **Consulta parceiro** | `KiessePartnerTools`, `KiessePartnerAgentService`, `KiessePartnerWorker` | `050` | Comandos `CONTA`, `RESERVAS`, `PAINEL` e tools IA (anúncios, calendário, tarifas, receitas, dados bancários) | Resumo de conta mascarado, listagem de reservas/anúncios/receitas, preparação + confirmação explícita para alterações de disponibilidade/preços, step-up bancário | Piloto `050` (flag + allowlist) |
+| 5 | **Reserva pendente** | `ClientBookingReview`, `KiesseBookingSummaryFormatter`, `AgentService`, `KiesseSiteBookingNotificationService`, `SendWhatsappBookingListen` | `501` | Pré-reserva (botões), confirmação de pedido no WhatsApp ou criação de reserva no site | Resumo pré-pedido, resumo instrucional pós-pedido (estado, alojamento, datas, titular, valores + bloco «Próximos passos» configurável em `kiesse_booking_summary_next_steps`), aviso de reserva via site | Activo + Configurável no painel |
+| 6 | **Disponibilidades** | `KiessePartnerNotifier`, `KiessePartnerWorker`, `KiessePartnerTools`, `AgentTools` | `050` / `501` | Novo pedido a aguardar parceiro; consulta/actualização de disponibilidade | Pedido de confirmação ao parceiro (`kiesse_partner_new_booking` + botões Confirmar/Recusar), consulta de calendário | Activo / Piloto `050` |
+| 7 | **Aprovação / recusa / expiração** | `PartnerReservationCommands`, `KiesseClientDecisionNotifier`, `AvailabilityApprovalWorkflow` | `050` → `501` | Decisão do parceiro em 2 passos (`SIM CONFIRMAR` / `SIM RECUSAR`) ou expiração | Confirmação de decisão no `050`; notificação ao cliente no `501` (texto 24h ou templates `kiesse_booking_approved_multicaixa` / `kiesse_booking_declined_or_expired`) | Piloto (`kiesse_client_decision_notify_pilot_only = 1`, flag global `0`) |
+| 8 | **Pagamento / referência Multicaixa** | `SendApprovedPaymentReference`, `PaymentProofNotifier`, `WhatsappRetryProofAlerts` | `501` | Aprovação de reserva com referência ProxyPay; envio de imagem/comprovativo de pagamento | Envio de entidade/referência/montante ProxyPay após aprovação; alerta interno de comprovativo (`kiesse_handoff_alert`) | Activo (ProxyPay intacto) |
+| 9 | **Confirmação** | `SendWhatsappUpdateBookingListen`, `SendKiesseBookingReceipt` | `501` | Pagamento confirmado / mudança de estado da reserva | Templates `payment_confirmed` (cliente) e `host_payment_confirmed` (legado host na `501`) + envio de recibo PDF (`sendDocument`) | Activo |
+| 10 | **Lembretes** | `WhatsappSendCheckinCheckoutReminders`, `WhatsappSendPaymentFollowups`, `WhatsappSendReviewRequests`, `KiesseLeadFollowups` | `501` | Comandos Artisan de lembrete (check-in/out, pagamento pendente, avaliação, follow-up lead) | Templates `checkin_reminder`, `checkout_reminder`, `host_checkin_reminder_v6`, `payment_pending`, `post_stay_review`; `kiesse_followup_template` vazio | Comandos existentes (não agendados no `Kernel.php`, excepto `kiesse:mirror-flush`) |
+| 11 | **Atendimento humano / `504`** | `KiesseCommercialHandoffService`, `KiesseHandoffService`, `AdminAlertMailer`, `LeadController` | `501` / `050` → `504` | Pedido `APOIO HUMANO` ou escalamento IA | Aviso de encaminhamento ao utilizador + pausa IA + resumo minimizado (5 campos) ao `504` (texto 24h ou template se configurado) + fallback e-mail | Piloto (flags ON restritas à allowlist piloto; `whatsapp_handoff_number` vazio) |
+| 12 | **Mensagens de erro / fallback** | `AgentService`, `KiessePartnerAgentService`, `KiessePartnerWorker`, `InstagramAgentService`, `SendNewUserWhatsappAlert` | `501` / `050` / IG | Excepção LLM, sessão/oferta expirada, opção inválida, falha de cálculo, handoff IG | Mensagens de recuperação educadas, aviso de sessão/oferta expirada, fallback de rede; handoff IG usa `kiesse_instagram_handoff_template` | Activo (ver anomalia IG abaixo) |
+
+#### 3. Fase A3 — Inventário & Cruzamento com o CRM (`wacrm`)
+
+- **Workspace Mbanji:** `whatsapp_config = 0` (**P3 Cutover estritamente OFF**; o único registo existente em `whatsapp_config` pertence a outra conta de teste independente).
+- **Canais espelhados (`kiesse_mirror_accounts`):** **2 canais activos** (`Clientes 501` e `Parceiros 050`). **`kiesse_channel_handoffs`:** 1 conversa pausada confirmada (`clientes`).
+- **`message_templates` (CRM):** **43 registos** (`40 clientes`, `3 parceiros`), **0 duplicados**, **0 órfãos** — espelho 1-para-1 dos 43 templates `APPROVED` na Meta (excluindo apenas o `REJECTED` `events_week_item`).
+- **`flows` (CRM):** **6 flows em rascunho (`draft`, `execution_count = 0`):**
+  - *Clientes (3):* `Kiesse Clientes — Boas-vindas e Triagem` (P1, manual, 8 nós), `Kiesse Clientes — Descoberta, Pedido de Reserva e Pagamento` (P1, manual, 23 nós) e `Kiesse Clientes — Triagem e reservas` (Fase 4, keyword teste, 5 nós — **sobreposto aos P1**).
+  - *Parceiros (3):* `Kiesse Parceiros — Boas-vindas e Autenticação` (P1, manual, 11 nós — **precisa alinhamento A2**), `Kiesse Parceiros — Aprovação/Recusa de Reserva e Operação` (P1, manual, 14 nós) e `Kiesse Parceiros — Autenticação e operações` (Fase 4, keyword teste, 4 nós — **sobreposto aos P1**).
+- **`automations` (CRM):** **8 automações**, **`0/8` activas** (`is_active = false`, `execution_count = 0`). Todas executam apenas manipulação interna de tags, `assign_conversation` ou `create_deal` (nenhuma dispara envio WhatsApp directo).
+- **`ai_configs` & `kiesse_agent_profiles`:** 1 `ai_configs` (`openai_compatible / deepseek-flash`, **OFF**: `is_active = false`, `auto_reply_enabled = false`); 2 perfis `kiesse_agent_profiles` em modo `test` (`clientes` e `parceiros`).
+- **`pipelines` & `pipeline_stages`:** **3 pipelines / 17 etapas** — `Kiesse Clientes — Reservas` (6 etapas), `Kiesse Parceiros — Operações` (6 etapas) e `Pipeline de vendas` (5 etapas, genérico).
+- **`quick_replies`:** **14 respostas rápidas** já criadas em PT-AO para atendimento humano no Inbox.
+- **APIs já disponíveis:** **51 rotas** `src/app/api/**/route.ts` no CRM (incluindo `/api/kiesse/mirror`, `/api/ai/kiesse-profiles`, `/api/ai/kiesse-decisions`, `/api/flows/*`, `/api/automations/*`, `/api/whatsapp/templates/{sync,submit,[id]}`, `/api/quick-replies/*`, `/api/v1/*`) + **5 controllers** `Crm*` na Mbanji nativa (`CrmBrainController`, `CrmBusinessReadController`, `CrmBusinessClientBookingController`, `CrmBusinessDecisionController`, `CrmHandoffController`).
+
+##### Anomalias detectadas no cruzamento (Meta ↔ Mbanji ↔ CRM)
+
+1. **Templates de parceiros/hosts na WABA errada (`501` Clientes):** 10 templates dirigidos a parceiros/anfitriões (`host_*` [7] e `kiesse_availability_partner_*` [3]) estão na WABA `501` e marcados `kiesse_channel = clientes` no CRM; 3 deles (`host_booking_created`, `host_payment_confirmed`, `host_checkin_reminder_v6`) ainda são disparados por listeners/comandos legados no `501`, criando risco de duplicação face aos 3 templates `kiesse_partner_*` aprovados na WABA `050`.
+2. **Templates referenciados inexistentes na Meta (3):**
+   - `kiesse_continuar_conversa` — **configurado actualmente** em `kiesse_instagram_handoff_template` e default em `InstagramAgentService`, mas **não existe** em nenhuma WABA.
+   - `kiesse_commercial_handoff_alert` — placeholder no painel para encaminhamento comercial `504` fora da janela 24h; **não existe** na Meta (rejeição anterior por erro Meta `2388299` com `{{1}}` no fim da frase); `kiesse_commercial_handoff_template_name` está vazio.
+   - `kiesse_bem_vindo` — placeholder no painel (`kiesse_welcome_template`, actualmente vazio); **não existe** na Meta.
+3. **1 template `REJECTED` na Meta:** `events_week_item` (`INVALID_FORMAT`, WABA `501`), já substituído por `events_week_item_v2` (`APPROVED`) — correctamente ausente do CRM.
+4. **29 templates `APPROVED` sem chamada activa no código PHP:** 7 `kiesse_availability_*`, 12 `events_*`, 2 `kiesse_partner_*` na `050` (`approval_reminder` e `payment_confirmed`), `otp_login`, `checkin_done`, `payment_expiring_reminder`, `payment_expired_cancelled`, 4 `host_*` e `hello_world`.
+5. **Sobreposição de rascunhos no CRM:** 2 flows da Fase 4 (`keyword`) sobrepõem-se aos 4 flows P1 (`manual`); o rascunho P1 `Kiesse Parceiros — Boas-vindas e Autenticação` precisa ser actualizado por configuração para reflectir a regra A2 (acesso contínuo sem OTP repetido para telefone verificado).
+
+#### 4. Matriz Consolidada de Migração & Reaproveitamento (Configuração Primeiro)
+
+| Item / Família | Origem | Gatilho | Canal / WABA | Estado actual | Decisão | Notas / Lacuna |
+|---|---|---|---|---|---|---|
+| Templates decisão cliente (`kiesse_booking_approved_multicaixa`, `kiesse_booking_declined_or_expired`) | Meta + Mbanji + CRM | Aprovação / recusa / expiração | `501` / WABA 501 | APPROVED + sincronizados | **Reutilizar** | Preservar texto aprovado na Meta; já configuráveis no painel |
+| Templates parceiro `050` (`kiesse_partner_new_booking`, `approval_reminder`, `payment_confirmed`) | Meta + CRM | Novo pedido, lembrete SLA, pagamento | `050` / WABA 050 | APPROVED + sincronizados | **Configurar / Adaptar** | `new_booking` já em uso; ligar `approval_reminder` e `payment_confirmed` para substituir envios `host_*` legados no `501` |
+| Templates legados `host_*` (7) e `kiesse_availability_partner_*` (3) na WABA `501` | Meta + Mbanji + CRM | Listeners/comandos legados | `501` *(WABA errada)* | APPROVED na 501 | **Adaptar (descontinuar gradualmente)** | Evitar envios duplicados ao parceiro entre `501` e `050` antes do cutover |
+| Templates ciclo cliente (`booking_created`, `payment_confirmed`, `payment_pending`, `checkin_reminder`, `checkout_reminder`, `post_stay_review`) | Meta + Mbanji + CRM | Listeners e comandos Artisan | `501` / WABA 501 | APPROVED + sincronizados | **Reutilizar** | Preservar conteúdo aprovado; validar agendamento antes de activar |
+| Template `kiesse_handoff_alert` | Meta + Mbanji + CRM | Comprovativo de pagamento | `501` / WABA 501 | APPROVED | **Reutilizar** | Em uso por `PaymentProofNotifier` |
+| Template `otp_login` | Meta + CRM | Login/OTP fora 24h | `501` / WABA 501 | APPROVED (não ligado) | **Configurar** | Associar em `kiesse_otp_template` se/quando necessário |
+| Templates `events_*` (12 APPROVED) | Meta + CRM | Campanhas/digest eventos | `501` / WABA 501 | APPROVED + sincronizados | **Reutilizar (CRM Broadcasts)** | Manter `events_week_item` (REJECTED) descartado |
+| Template encaminhamento comercial `504` (`kiesse_commercial_handoff_alert`) | Lacuna Meta | `APOIO HUMANO` fora janela 24h | `501` / WABA 501 | Inexistente (erro 2388299) | **Configurar (submeter após aprovação do texto)** | Sem `{{1}}` no fim da frase; hoje funciona dentro da janela 24h + fallback e-mail |
+| Template handoff Instagram (`kiesse_continuar_conversa`) | Config Mbanji | Handoff IG → WhatsApp | `501` / WABA 501 | Configurado mas inexistente | **Configurar / Corrigir** | Apontar para template existente ou submeter se o fluxo IG precisar fora 24h |
+| Resumo instrucional pós-pedido (`KiesseBookingSummaryFormatter`) | Mbanji nativa | Confirmação de pedido | `501` | Activo + painel | **Reutilizar** | Bloco «Próximos passos» já editável no painel |
+| Menu & Ferramentas Parceiros 2.0 + Acesso contínuo (A2) + Link painel single-use | Mbanji nativa | Inbound `050` (piloto) | `050` | Activo no piloto | **Reutilizar** | Manter Mbanji como motor único de negócio, identidade e autenticação |
+| ProxyPay / Referência Multicaixa (`SendApprovedPaymentReference`) | Mbanji nativa | Pós-aprovação do parceiro | `501` | Activo | **Reutilizar (intacto)** | Nunca duplicar lógica de pagamento no CRM |
+| Flows CRM em rascunho (4 P1 + 2 Fase 4) | CRM | Manual / keyword teste | `501` / `050` | `draft` (0 execuções) | **Configurar / Adaptar** | Consolidar nos 4 flows P1 (arquivar os 2 Fase 4) e alinhar rascunho Parceiros à regra A2 |
+| Automações CRM (8) | CRM | Stage/tag/keyword | `501` / `050` | `0/8` OFF | **Configurar** | Manter OFF até cutover; limpar keywords de teste antes da activação |
+| Perfis IA (`clientes`, `parceiros`), Pipelines (2 Kiesse) e Quick Replies (14) | CRM | Inbox / espelho | `501` / `050` | Modo `test` / Activos | **Reutilizar / Configurar** | Preservar 14 quick replies e 2 pipelines; manter `ai_configs` OFF até cutover |
+| Espelho controlado de identidade/telefone verificado no CRM | Mbanji ↔ CRM | Sync de contacto | `050` | Espelho por telefone E.164 | **Adaptar (se necessário)** | Expor apenas `partner_id` + estado verificado como espelho read-only, sem duplicar credenciais |
+
+#### 5. Estado por Fase (A1–A3) & Blockers Pré-Cutover
+
+- **A1 (Inventário completo Mbanji + Meta):** **CONCLUÍDA** (read-only; 44 templates Meta nas 2 WABAs + 108 ficheiros PHP / 22 emissores nas 12 categorias catalogados).
+- **A2 (Acesso contínuo parceiros verificados sem re-autenticação repetida):** **CORRIGIDA E VALIDADA EM ISOLAMENTO** (commit local `1f772fe`, `29/29` PASS) — **aguarda teste real pós-expiração (15 min)** no WhatsApp `050` pelo Heitor.
+- **A3 (Auditoria & cruzamento CRM):** **CONCLUÍDA** (read-only; 43 templates, 6 flows draft, 8 automações OFF, 2 perfis IA test, 3 pipelines, 14 quick replies e 51 rotas API auditados; anomalias e matriz de decisão fechadas).
+
+**Blockers objectivos antes de qualquer cutover P3:**
+1. **Teste real A2 pós-expiração** no WhatsApp `050` (`<parceiro piloto autorizado>`) confirmando acesso contínuo sem pedido de e-mail/OTP e manutenção do step-up bancário.
+2. **Aprovação na Meta de template para encaminhamento `504` fora da janela 24h** (corrigindo a causa do erro `2388299` — sem variável no fim da frase) e definição do template válido para `kiesse_instagram_handoff_template` (hoje aponta para `kiesse_continuar_conversa`, inexistente).
+3. **Resolução da coexistência `501` vs `050` para notificações a parceiros:** desactivar ou redireccionar os envios legados `host_booking_created` / `host_payment_confirmed` / `host_checkin_reminder_v6` na WABA `501` para a WABA `050` (`kiesse_partner_*`) para impedir avisos duplicados.
+4. **Consolidação dos rascunhos no CRM (fase seguinte, ainda OFF):** arquivar os 2 flows sobrepostos da Fase 4, actualizar o rascunho P1 de autenticação de parceiros para a regra A2 e remover keywords de teste das 2 automações de triagem.
+5. **Garantia de emissor único:** manter `mbanji.ao` como emissor exclusivo e motor de negócio/autenticação (`whatsapp_config = 0`, `0/8` automações OFF, `ai_configs` OFF) até conclusão validada das fases A4–A8.
+
+#### 6. Invariantes Confirmados (0 alterações em produção)
+
+- **P3 Cutover:** OFF (`whatsapp_config = 0` no workspace Mbanji).
+- **Automações CRM:** `0/8` activas (`execution_count = 0`).
+- **Emissor único:** Mbanji nativa; **0** envios externos; **0** templates submetidos à Meta; **ProxyPay intacto**; **0** dados pessoais ou segredos expostos.
