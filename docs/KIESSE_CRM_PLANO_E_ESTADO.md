@@ -1554,3 +1554,45 @@ Ensaio independente executado pelo Heitor no WhatsApp do `<parceiro piloto autor
 
 #### 4. Integridade pós-intervenção
 - Zero mensagens artificiais ou reais disparadas; zero repetições de decisões `#1000129` / `#1000130`; P3 mantém-se OFF (`whatsapp_config = 0`) e `0/8` automações activas.
+
+---
+
+### 5.27 — Kiesse Parceiros 2.0 (Piloto na Mbanji nativa — 21/12/2026)
+
+**Princípio aplicado:** **Configuração Primeiro** — auditoria read-only (P0) antes de qualquer código, reutilização integral dos serviços e fluxos nativos, implementação cirúrgica apenas das lacunas reais (P1), bateria isolada de testes (P2) e activação piloto estrita por allowlist E.164 (sem rollout global, P3 OFF e 0/8 automações activas).
+
+#### 1. Inventário P0 (Configurável / Reutilizado vs. Lacunas implementadas)
+
+- **Reutilizado directamente da Mbanji nativa (sem duplicação):**
+  - Validação HMAC `X-Hub-Signature-256` em `WebhookController::receive()` e separação de canais via `KiesseChannelRouter` (`050` → `PartnerPilotQueue` → `KiessePartnerWorker`).
+  - Autenticação de parceiros existente em `PartnerReservationCommands` + `kiesse_partner_whatsapp_auth` (OTP 6 dígitos / link e-mail, `identity_hash`, tentativas, limite diário e janela de sessão).
+  - Fluxo nativo de aprovação/recusa de reservas (`050` + `501` + ProxyPay) preservado integralmente, sem alterações.
+  - Serviços base de `KiessePartnerTools` (reservas, receitas, anúncios, disponibilidade/tarifas com preparação e confirmação explícita em 2 passos, escalamento comercial).
+  - Painel `Admin → Settings → Whatsapp Settings` (`KiesseSettingsManager` com permissão `setting_update` e auditoria em `kiesse_setting_audit_logs`) e rotas nativas do painel de parceiro (`/user/dashboard`, `/user/booking-report`, `/user/profile` com `auth`, `verified` e CSRF).
+- **Lacunas reais implementadas na P1 (apenas aditivo/cirúrgico):**
+  1. **Identidade estrita 1-para-1 e registo formal de telefone verificado:** nova tabela aditiva `kiesse_partner_verified_phones` + `KiessePartnerIdentityService`. Identidade resolvida exclusivamente a partir do remetente autenticado pelo webhook Meta (nunca por texto no chat). Rejeita em modo *fail-closed* número desconhecido, conflito de contas duplicadas, conta inactiva/não-parceiro, contas com perfil/permissões administrativas (`administrator`, `dashboard_access`, `setting_update`, `user_manage`), telefone não verificado ou alterado após verificação (com revogação automática de verificação, links activos e sessão → reencaminhamento para autenticação existente). `PartnerReservationCommands` passa a registar a verificação formal e o step-up ao concluir OTP ou link de e-mail.
+  2. **Conta, propriedade de anúncios e step-up obrigatório:** novas ferramentas em `KiessePartnerTools` (`consultar_conta_parceiro`, `consultar_dados_bancarios_parceiro`, `gerar_link_painel_parceiro`). Consulta de dados bancários/liquidações (`bc_payouts`) estritamente bloqueada no servidor sem step-up recente válido (`STEP_UP_REQUIRED`) e sempre mascarada. Corrigido o filtro de propriedade em `listListings()`/`ownListing()` para incluir anúncios com `author_id IS NULL AND create_user = vendor_id`, preservando isolamento estrito por parceiro.
+  3. **Link do painel temporário, revogável e de uso único:** nova tabela aditiva `kiesse_partner_panel_tokens` + `KiessePartnerPanelLinkService` + `KiessePartnerPanelLinkController` + rotas `GET/POST /kiesse/parceiro/acesso/{token}`. Token opaco de 256 bits (64 hex), guardado apenas como hash SHA-256 na BD; URL limpa sem credenciais nem PII; `GET` valida sem consumir (protegido contra pré-visualizadores do WhatsApp) e `POST` com `@csrf` consome atomicamente (`UPDATE ... WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()`), regenera sessão (`session()->regenerate()`), aplica allowlist estrita de destinos do painel de parceiro (`/user/dashboard`, `/user/booking-report`, `/user/profile` — nunca `/admin*`), bloqueia contas administrativas e revoga automaticamente tokens anteriores ao emitir um novo ou ao alterar telefone.
+  4. **Menu Kiesse Parceiros 2.0 (atrás da flag piloto):** `KiessePartnerAgentService` expõe o menu interactivo de 8 opções (Conta, Reservas, Anúncios, Disponibilidade, Tarifas/Preços, Receitas, Aceder ao painel, Apoio) e atalhos determinísticos `MENU`, `CONTA` e `PAINEL` exclusivamente para a allowlist piloto.
+  5. **Parâmetros no painel Admin:** 4 novas chaves em `KiesseSettingsManager` + `SettingClass` + `whatsapp.blade.php` (subsecção «Kiesse Parceiros 2.0 (Piloto)»), todas auditadas em `kiesse_setting_audit_logs`:
+     - `kiesse_partners_v2_enabled` (default `0` / OFF; piloto activado `1`),
+     - `kiesse_partners_v2_pilot_allowlist` (E.164 CSV; piloto restrito a `<parceiro piloto autorizado>`),
+     - `kiesse_partners_v2_panel_link_ttl_minutes` (default `10`, validado `1–30`),
+     - `kiesse_partners_v2_stepup_ttl_minutes` (default `15`, validado `5–60`).
+
+#### 2. Bateria de testes isolados (P2)
+
+- Executados **45/45 testes isolados PASS (0 falhas)** em transacção com `DB::rollBack()`, `Http::fake()` e `Mail::fake()` (**0 chamadas HTTP reais**, **0 mensagens enviadas**):
+  - Flags default OFF, bloqueio com allowlist vazia (sem rollout global), allowlist estrita, limites TTL `1–30` e `5–60`, preservação de `whatsapp_handoff_number` vazio.
+  - Identidade: número desconhecido, telefone não verificado, verificação 1-para-1, **conflito de contas duplicadas**, **bloqueio de conta administrativa**, **alteração de telefone com revogação automática de verificação e tokens activos**.
+  - Link do painel: token opaco 64-hex, hash SHA-256 exclusivo na BD, URL sem PII/credenciais, `GET` preview-safe, consumo único atómico, **rejeição de replay (410)**, **expiração (410)**, **revogação por substituição (410)**, rejeição de escopo inválido e caminhos `/admin*`.
+  - Isolamento entre parceiros (anúncios e reservas de terceiros estritamente negados), confirmação explícita em alterações de preço/calendário (sem mutação na preparação), **step-up válido vs. expirado** para dados bancários, menu 2.0 completo e atalhos determinísticos `PAINEL`/`CONTA`.
+  - Regressão: reservas piloto anteriores intactas, ProxyPay intacto, P3 OFF (`whatsapp_config = 0`) e `0/8` automações activas.
+- Smoke HTTP pós-publicação: `https://mbanji.ao` → `HTTP 200`; `GET /kiesse/parceiro/acesso/<token-inválido>` → `HTTP 410`.
+
+#### 3. Rastreabilidade e Plano de Reversão (Rollback)
+
+- **Commit local (`mbanji.ao` / `bc-cms`):** `e3e36df` (10 ficheiros: 3 novos, 7 alterados).
+- **Backups preservados no servidor:** sufixo `.bak-20261221-parceiros20` nos 7 ficheiros alterados (`Routes/web.php`, `SettingClass.php`, `KiesseSettingsManager.php`, `PartnerReservationCommands.php`, `KiessePartnerTools.php`, `KiessePartnerAgentService.php`, `whatsapp.blade.php`).
+- **Rollback imediato (nível 1 — < 5 segundos, sem tocar em código):** em `Admin → Settings → Whatsapp Settings`, desmarcar `kiesse_partners_v2_enabled = 0` (ou limpar `kiesse_partners_v2_pilot_allowlist`). O canal `050` regressa de imediato ao comportamento anterior, mantendo as tabelas aditivas inactivas e intactas.
+- **Rollback completo de código (nível 2, se necessário):** em `~/domains/mbanji.ao/bc-cms`, executar `git revert --no-edit e3e36df` (ou restaurar os 7 `.bak-20261221-parceiros20` e remover os 3 ficheiros novos) seguido de `php artisan route:clear && php artisan view:clear`.
