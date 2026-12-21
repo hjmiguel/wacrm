@@ -1858,3 +1858,92 @@ Auditoria read-only em `mbanji.ao` (apenas contagens, sem leitura nem cópia de 
 - **Rollback A4:**
   1. Código CRM: `git revert f9577a6c86ce614ed4aed170c989e148f761a0ea` em `hjmiguel/wacrm` `main`.
   2. Dados/Tabela aditiva: `DROP TABLE IF EXISTS public.kiesse_partner_identities;` (sem impacto em `contacts`, `conversations`, `flows` ou `mbanji.ao`).
+
+---
+
+### 5.31 Execução A5–A8 (Piloto Estrito, P3 OFF — 21/12/2026, WAT)
+
+Correcção das anomalias identificadas em A1/A3, submissão do template `UTILITY` `504` corrigido na WABA `501`, preparação do mapeamento aditivo + flag piloto OFF dos 3 envios legados `host_*` → `050`, confirmação forense do ensaio `504` das `04:24 WAT`, auditoria consolidada de flags/isolamento/CRM e roteiro de ensaios interactivos pendentes no piloto.
+
+#### 1. Configuração Primeiro — O que foi configurado vs desenvolvido
+- **Configurado na aplicação (com backup prévio e auditoria em `kiesse_setting_audit_logs`):**
+  - `kiesse_instagram_handoff_template` actualizado de `kiesse_continuar_conversa` (inexistente na Meta) para `""` (desligado de forma segura);
+  - `kiesse_partner_legacy_050_pilot_enabled` inicializado a `"0"` (**OFF**);
+  - `kiesse_commercial_handoff_template_name` mantido em `""` até aprovação final da Meta (sem activar envio geral).
+- **Desenvolvimento mínimo aditivo (`bc-cms`, commit local `6df94f3`):**
+  - `InstagramAgentService.php` + `whatsapp.blade.php`: removido o fallback hardcoded `kiesse_continuar_conversa` quando o campo está vazio e adicionado guard `template_disabled` (preservando o fallback de link `https://wa.me/...`).
+  - `KiessePartnerLegacyBridgeService.php` + `SettingClass.php` + `KiesseSettingsManager.php` + `whatsapp.blade.php`: serviço puro e sem efeitos secundários para resolver/simular (dry-run) o mapeamento `host_*` (`501`) → `050`, com parâmetro editável e auditado no painel (`kiesse_partner_legacy_050_pilot_enabled`, default `0` OFF, allowlist estrita do piloto). **Zero alterações nos 3 listeners/comandos legados de produção global enquanto P3 OFF.**
+
+#### 2. Correcção da configuração Instagram (`kiesse_instagram_handoff_template`)
+- Auditoria dos 40 templates `APPROVED` na WABA `501`: **nenhum** é compatível com o handoff Instagram (que requer 2 parâmetros `[nome, resumo]` em `pt_BR`/`en_US`/`fr` para retoma de conversa IG → WhatsApp).
+- **Decisão aplicada:** manter desligado (`kiesse_instagram_handoff_template = ""`), com guard no código para não tentar enviar template vazio/inexistente à Meta, mantendo o encaminhamento seguro via link `https://wa.me/...` com código `Ref IGxxxx`.
+
+#### 3. Template `UTILITY` `504` (`kiesse_commercial_handoff_alert`) — Payload corrigido e estado Meta
+- **Alinhamento de código verificado:** `KiesseCommercialHandoffService::escalate()` já envia exactamente 5 variáveis sanitizadas (`{{1}}` canal, `{{2}}` motivo, `{{3}}` contexto/ref. reserva, `{{4}}` última questão, `{{5}}` link autenticado do CRM) em `pt_PT` — **zero alterações necessárias** no serviço.
+- **Submissão à Meta Graph API (`v26.0`, WABA Clientes `501`):**
+  1. Primeira submissão com texto fixo após `{{5}}` resolveu definitivamente o erro anterior `2388299` (`HTTP 200`, `id = 1920967272223423`), mas o classificador automático devolveu `REJECTED` (`INCORRECT_CATEGORY`) devido ao termo *"comercial"* no texto/rodapé.
+  2. Edição in-place do mesmo template (`id = 1920967272223423`) com redacção neutra de notificação de atendimento/suporte (sem termo *"comercial"*, sem PII desnecessária, 5 variáveis posicionais, texto fixo antes de `{{1}}` e após `{{5}}`, exemplos 100% genéricos):
+     - **Corpo submetido (`UTILITY`, `pt_PT`):**
+       ```text
+       Notificação de atendimento Mbanji: foi registado um pedido de acompanhamento humano.
+       Canal de origem: {{1}}
+       Motivo: {{2}}
+       Referência e contexto: {{3}}
+       Última questão em aberto: {{4}}
+       Ligação do painel de atendimento: {{5}}
+       Aceda ao painel autenticado para consultar o registo e responder ao pedido.
+       ```
+     - **Estado actual na Meta:** `PENDING` (`id = 1920967272223423`, `category = UTILITY`, `language = pt_PT`).
+- **Envio geral NÃO activado:** `kiesse_commercial_handoff_template_name` permanece `""` enquanto o template estiver `PENDING` (evitando falhas dentro da janela 24h) e a allowlist permanece restrita ao `<parceiro piloto autorizado>`.
+
+#### 4. Mapeamento dos 3 envios legados `host_*` (`501`) → WABA `050` (Flag Piloto OFF + Dry-Run)
+
+| Evento legado (WABA `501`) | Origem em `bc-cms` | Template destino (WABA `050`) | Mapeamento de parâmetros | Deduplicação / Estado |
+|---|---|---|---|---|
+| `host_booking_created` (8 vars + URL) | `SendWhatsappBookingListen.php` | `kiesse_partner_new_booking` (`APPROVED`, 5 vars) | `{{1}}` primeiro nome parceiro, `{{2}}` título serviço, `{{3}}` início `dd/mm/YYYY`, `{{4}}` fim `dd/mm/YYYY`, `{{5}}` ref. pedido | Quando `booking.status = processing` e `KiessePartnerNotifier` está activo, resolve `skip_deduplicated` (0 duplicados) |
+| `host_payment_confirmed` (9 vars + URL) | `SendWhatsappUpdateBookingListen.php` | `kiesse_partner_payment_confirmed` (`APPROVED`, 4 vars) | `{{1}}` ref. reserva, `{{2}}` título serviço, `{{3}}` `dd/mm/YYYY a dd/mm/YYYY`, `{{4}}` montante liquidado (sem `Kz`, já fixo no template) | Mapeamento directo 1:1 para WABA `050` |
+| `host_checkin_reminder_v6` (5 vars) | `WhatsappSendCheckinCheckoutReminders.php` | *(Lacuna confirmada na WABA `050`)* | N/A — não existe equivalente aprovado na WABA `050` | Resolve `legacy_501` (`gap_no_050_template`); nenhum novo template submetido sem aprovação explícita |
+
+- **Produção global 100% intacta:** `kiesse_partner_legacy_050_pilot_enabled = "0"` (OFF) e os 3 listeners/comandos legados não foram alterados enquanto P3 está OFF.
+- **Testes dry-run isolados (`0` envios Meta, `0` escritas externas):** **8/8 PASS** (IG vazio, flag OFF mantém `legacy_501`, não-piloto bloqueado com `blocked_not_pilot`, dedup `host_booking_created` em `processing`, mapeamento 5 params `kiesse_partner_new_booking`, mapeamento 4 params `kiesse_partner_payment_confirmed`, lacuna `host_checkin_reminder_v6`, flag confirmada OFF na BD).
+
+#### 5. Confirmação forense do teste `504` das `04:24 WAT` e estado dos ensaios
+- **Registo na BD Mbanji:** `kiesse_commercial_handoff_notifications.id = 43` (`operation_id = d5e7136f-a2d2-47d3-a92d-3f07c8c77db5`, `channel = clientes`, `status = sent`, `provider_message_id` presente, criado às `04:24:08 WAT`, actualizado às `04:24:09 WAT`, **0 duplicados**).
+- **Correcção forense de webhook Meta (`whatsapp_webhook_events`):**
+  - `id = 3247` (`sent`) e `id = 3248` (`delivered`) às `04:24:10 WAT` correspondem à **resposta ao cliente piloto** no canal `501`.
+  - `id = 3249` às `04:24:11 WAT` corresponde ao **envio ao número comercial `504`** e registou `status_type = sent`, `processing_status = processed`, `error_message = null`, **sem webhook `delivered` subsequente registado na BD** (corrigindo a atribuição anterior em §5.26).
+- **CRM (`kiesse_channel_handoffs`):** conversa do piloto (`c3b08758-fe4c-400e-bf18-b96989795328`) confirmada com `channel = clientes`, `paused = true`, `sync_status = confirmed`, `operation_id = d5e7136f-a2d2-47d3-a92d-3f07c8c77db5`, sem afectar `parceiros`.
+- **Janela Meta `504 → 501`:** `whatsapp_sessions.id = 121` aberta em `20/12/2026 16:01:15 WAT` → expira em **`21/12/2026 16:01:15 WAT`**.
+- **Reservas `#1000129` e `#1000130`:** não repetidas (0 novos envios, 0 pagamentos reais).
+
+#### 6. Estado consolidado das flags, isolamento `501/050` e visibilidade CRM read-only
+- **Mbanji (`core_settings`):**
+  - `kiesse_commercial_handoff_enabled_clientes_501 = "1"`, `kiesse_commercial_handoff_enabled_parceiros_050 = "1"` (restritos à allowlist do `<parceiro piloto autorizado>`, destino `504`);
+  - `kiesse_commercial_handoff_template_name = ""`, `kiesse_commercial_handoff_template_lang = "pt_PT"`;
+  - `kiesse_client_decision_notify_enabled = "0"`, `kiesse_client_decision_notify_pilot_only = "1"`;
+  - `kiesse_partners_v2_enabled = "1"` (allowlist piloto), `panel_link_ttl = "10"` min, `stepup_ttl = "15"` min;
+  - `kiesse_instagram_enabled = "1"`, `kiesse_instagram_handoff_template = ""` (desligado);
+  - `kiesse_partner_legacy_050_pilot_enabled = "0"` (**OFF**);
+  - `whatsapp_handoff_number = ""`; `kiesse_booking_summary_next_steps` = texto por omissão;
+  - **ProxyPay intacto:** `g_proxypay_enable = "1"`, `g_proxypay_entity_id = "11367"`, `g_proxypay_sandbox = ""`.
+- **CRM (`wacrm` / Supabase, workspace Mbanji):**
+  - `whatsapp_config = 0` (**P3 OFF**); `0/8` automações activas; `4` flows `draft`, `2` `archived`, `0` `active`; `ai_configs.is_active = false`, `auto_reply_enabled = false`; `kiesse_agent_profiles` (`clientes`, `parceiros`) em `mode = test`;
+  - `kiesse_partner_identities`: `total = 1` (apenas `<parceiro piloto autorizado>`, `mbanji_user_id = 7`, `approval_status = active`, `source = mbanji`, `read_only = true`, `7` permissões, `revoked_at = NULL`, 0 credenciais/dados bancários; **21 parceiros sem verificação formal mantidos não elegíveis**). Visibilidade actual no CRM via `GET /api/kiesse/partner-identity/sync` (autenticado `role >= agent`, `read_only: true`) e RLS `SELECT`-only na BD (sem widget dedicado na UI do Inbox).
+
+#### 7. O que já passou vs ensaios interactivos pendentes no piloto (sem tocar em `#1000129/#1000130`)
+- **Já validado em produção no piloto (PASS):**
+  - Autenticação `050` e acesso contínuo **A2** pós-expiração (`05:31 WAT`, `CONTA` sem re-auth);
+  - Aprovação `#1000129` e recusa `#1000130` via `050` + notificação `501` idempotente + sync pipelines CRM;
+  - `APOIO HUMANO` no `501` + envio `504` dentro da janela 24h (`sent`) + pausa de IA sincronizada no CRM.
+- **Pendente para concluir validação interactiva no piloto:**
+  1. **Canal `050` — Link temporário `PAINEL` (single-use + anti-replay `410`):** enviar `PAINEL`, abrir o link uma vez e confirmar que a segunda abertura devolve `410 Gone`.
+  2. **Canal `050` — Step-up para dados sensíveis/bancários:** enviar `DADOS BANCÁRIOS` (ou `ALTERAR IBAN`) e confirmar que exige step-up (sem expor dados sem validação extra).
+  3. **Canal `501` (ou `050`) — Entrega `504` confirmada + teste fora da janela 24h:** confirmar no aparelho `504` se a mensagem das `04:24 WAT` chegou; após `16:01:15 WAT` de `21/12/2026` e assim que a Meta aprovar `kiesse_commercial_handoff_alert` (`APPROVED`), configurar o nome do template no painel (mantendo allowlist piloto) e enviar `APOIO HUMANO` num canal não pausado (ex.: `050`, opção `8`) para validar entrega via template `UTILITY` fora da janela 24h.
+
+#### 8. Invariantes e Rollback (A5–A8)
+- **Saúde verificada:** `https://mbanji.ao` (`HTTP 200`) e `https://crm.mbanji.ao/api/health` (`HTTP 200`).
+- **Backups preservados:** `/workspace/mbanji-backups/supabase-wacrm-20261220.sql.gz`, `/workspace/mbanji-backups/crm-a3-a4-pre-20261221.json`, `/workspace/mbanji-backups/mbanji-core-settings-a5-a8-pre-20261221.json` e cópias `.bak-20261221-a5-a8` dos 4 ficheiros editados em `bc-cms`.
+- **Rollback exacto:**
+  1. Código `bc-cms`: `git revert 6df94f3` (ou restaurar os 4 ficheiros `.bak-20261221-a5-a8` e remover `KiessePartnerLegacyBridgeService.php`).
+  2. Configuração `core_settings`: restaurar `kiesse_instagram_handoff_template` a partir de `/workspace/mbanji-backups/mbanji-core-settings-a5-a8-pre-20261221.json` e remover/manter `kiesse_partner_legacy_050_pilot_enabled = "0"`.
+  3. Template Meta `1920967272223423`: não referenciado em `core_settings` (`kiesse_commercial_handoff_template_name = ""`), impacto zero se não usado; eliminável no WhatsApp Manager se desejado.
