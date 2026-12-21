@@ -42,6 +42,88 @@ export async function POST(request: Request) {
   // The only side effect is the transaction below. Never call an AI,
   // outbound API, automation engine, or Meta webhook from this route.
   try {
+    if (event.event_type === 'handoff_state') {
+      const admin = supabaseAdmin()
+      let targetConversationId: string | null = null
+
+      if (event.conversation_id) {
+        const { data: conv, error: convErr } = await admin
+          .from('conversations')
+          .select('id')
+          .eq('id', event.conversation_id)
+          .eq('account_id', config.accountId)
+          .maybeSingle()
+        if (convErr) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+        targetConversationId = conv?.id ?? null
+      }
+
+      if (!targetConversationId) {
+        const phoneVariants = [event.contact_phone, event.contact_phone.replace(/^\+/, '')]
+        const { data: contacts, error: contactErr } = await admin
+          .from('contacts')
+          .select('id')
+          .eq('account_id', config.accountId)
+          .in('phone', phoneVariants)
+          .limit(5)
+        if (contactErr) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+        const contactIds = (contacts ?? []).map((c: { id: string }) => c.id)
+        if (contactIds.length > 0) {
+          const { data: conv, error: convErr } = await admin
+            .from('conversations')
+            .select('id')
+            .eq('account_id', config.accountId)
+            .in('contact_id', contactIds)
+            .order('updated_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+          if (convErr) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+          targetConversationId = conv?.id ?? null
+        }
+      }
+
+      if (!targetConversationId) {
+        return Response.json({ updated: false, duplicate: false, reason: 'conversation_not_found' })
+      }
+
+      const { data: existing, error: existingErr } = await admin
+        .from('kiesse_channel_handoffs')
+        .select('confirmed_at, operation_id')
+        .eq('conversation_id', targetConversationId)
+        .eq('channel', event.channel)
+        .maybeSingle()
+      if (existingErr) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+
+      if (existing?.operation_id === event.operation_id) {
+        return Response.json({ updated: false, duplicate: true, channel: event.channel, conversation_id: targetConversationId })
+      }
+      if (existing?.confirmed_at && Date.parse(existing.confirmed_at) > Date.parse(event.occurred_at)) {
+        return Response.json({ updated: false, duplicate: true, channel: event.channel, conversation_id: targetConversationId })
+      }
+
+      const { error: upsertErr } = await admin
+        .from('kiesse_channel_handoffs')
+        .upsert(
+          {
+            conversation_id: targetConversationId,
+            channel: event.channel,
+            paused: event.paused,
+            operation_id: event.operation_id,
+            sync_status: 'confirmed',
+            requested_at: event.occurred_at,
+            confirmed_at: event.occurred_at,
+          },
+          { onConflict: 'conversation_id,channel' }
+        )
+      if (upsertErr) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+
+      return Response.json({
+        updated: true,
+        channel: event.channel,
+        paused: event.paused,
+        conversation_id: targetConversationId,
+      })
+    }
+
     if (event.event_type === 'quote_event') {
       const { data, error } = await supabaseAdmin().rpc('mirror_kiesse_quote_event', {
         p_account_id: config.accountId,

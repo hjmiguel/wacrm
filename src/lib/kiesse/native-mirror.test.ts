@@ -124,4 +124,33 @@ describe('native Kiesse mirror validation', () => {
     expect(parseMirrorEvent(bytes({ ...quotePayload, occurred_at: '2026-12-20' }), phoneId, now * 1000)).toBeNull()
     expect(parseMirrorEvent(bytes({ ...quotePayload, phone_number_id: '999999999' }), phoneId, now * 1000)).toBeNull()
   })
+  it('accepts valid handoff_state payloads and rejects malformed ones', () => {
+    const handoffPayload = {
+      event_type: 'handoff_state' as const,
+      phone_number_id: phoneId,
+      channel: 'clientes' as const,
+      contact_phone: '+244900000001',
+      conversation_id: 'C3B08758-FE4C-400E-BF18-B96989795328',
+      paused: true,
+      operation_id: 'D5E7136F-A2D2-47D3-A92D-3F07C8C77DB5',
+      occurred_at: new Date(now * 1000).toISOString(),
+    }
+    expect(parseMirrorEvent(bytes(handoffPayload), [phoneId, partnerPhoneId], now * 1000)).toEqual({
+      ...handoffPayload,
+      conversation_id: handoffPayload.conversation_id.toLowerCase(),
+      operation_id: handoffPayload.operation_id.toLowerCase(),
+    })
+    expect(parseMirrorEvent(bytes({ ...handoffPayload, conversation_id: null, channel: 'parceiros', paused: false }), [phoneId, partnerPhoneId], now * 1000)).toEqual({
+      ...handoffPayload,
+      conversation_id: null,
+      channel: 'parceiros',
+      paused: false,
+      operation_id: handoffPayload.operation_id.toLowerCase(),
+    })
+    expect(parseMirrorEvent(bytes({ ...handoffPayload, channel: 'all' }), [phoneId, partnerPhoneId], now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...handoffPayload, paused: 'yes' }), [phoneId, partnerPhoneId], now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...handoffPayload, operation_id: 'not-a-uuid' }), [phoneId, partnerPhoneId], now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...handoffPayload, conversation_id: 'bad-id' }), [phoneId, partnerPhoneId], now * 1000)).toBeNull()
+    expect(parseMirrorEvent(bytes({ ...handoffPayload, contact_phone: '244900000001' }), [phoneId, partnerPhoneId], now * 1000)).toBeNull()
+  })
 })

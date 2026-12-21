@@ -49,8 +49,23 @@ export type MirrorQuoteEvent = {
   occurred_at: string
 }
 
-export type MirrorEvent = MirrorMessageEvent | MirrorStatusEvent | MirrorQuoteEvent
+export const HANDOFF_STATE_CHANNELS = ['clientes', 'parceiros'] as const
+export type HandoffStateChannel = (typeof HANDOFF_STATE_CHANNELS)[number]
 
+export type MirrorHandoffStateEvent = {
+  event_type: 'handoff_state'
+  phone_number_id: string
+  channel: HandoffStateChannel
+  contact_phone: string
+  conversation_id: string | null
+  paused: boolean
+  operation_id: string
+  occurred_at: string
+}
+
+export type MirrorEvent = MirrorMessageEvent | MirrorStatusEvent | MirrorQuoteEvent | MirrorHandoffStateEvent
+
+const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 const MIN_EVENT_MS = Date.UTC(2020, 0, 1)
 const MAX_POSITIVE_INT = 999_999_999_999
@@ -106,6 +121,30 @@ export function parseMirrorEvent(raw: Uint8Array, allowedPhoneIds: string | read
     const event = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
     if (!event || typeof event !== 'object' || Array.isArray(event) ||
         typeof event.phone_number_id !== 'string' || !allowed.includes(event.phone_number_id)) return null
+
+    if (event.event_type === 'handoff_state') {
+      const occurredAt = parseIsoUtcTimestamp(event.occurred_at, now)
+      if (!occurredAt) return null
+      if (typeof event.channel !== 'string' || !(HANDOFF_STATE_CHANNELS as readonly string[]).includes(event.channel)) return null
+      if (typeof event.contact_phone !== 'string' || !/^\+[1-9]\d{7,14}$/.test(event.contact_phone)) return null
+      if (typeof event.paused !== 'boolean') return null
+      if (typeof event.operation_id !== 'string' || !UUID_RE.test(event.operation_id)) return null
+      const convId = event.conversation_id === undefined || event.conversation_id === null || event.conversation_id === ''
+        ? null
+        : (typeof event.conversation_id === 'string' && UUID_RE.test(event.conversation_id) ? event.conversation_id.toLowerCase() : undefined)
+      if (convId === undefined) return null
+
+      return {
+        event_type: 'handoff_state',
+        phone_number_id: event.phone_number_id,
+        channel: event.channel as HandoffStateChannel,
+        contact_phone: event.contact_phone,
+        conversation_id: convId,
+        paused: event.paused,
+        operation_id: event.operation_id.toLowerCase(),
+        occurred_at: occurredAt,
+      }
+    }
 
     if (event.event_type === 'quote_event') {
       const occurredAt = parseIsoUtcTimestamp(event.occurred_at, now)

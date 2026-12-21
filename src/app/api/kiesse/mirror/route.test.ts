@@ -213,4 +213,124 @@ describe('POST /api/kiesse/mirror', () => {
       p_status: 'delivered',
     })
   })
+  it('syncs handoff_state into kiesse_channel_handoffs for the originating channel only and ignores stale replays', async () => {
+    const nowIso = new Date().toISOString()
+    const convId = 'c3b08758-fe4c-400e-bf18-b96989795328'
+    const opId = 'd5e7136f-a2d2-47d3-a92d-3f07c8c77db5'
+    const upsertMock = vi.fn().mockResolvedValue({ error: null })
+
+    fromMock.mockImplementation((table: string) => {
+      if (table === 'conversations') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: vi.fn().mockResolvedValue({ data: { id: convId }, error: null }),
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'kiesse_channel_handoffs') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: { confirmed_at: '2026-12-20T13:10:28.000Z', operation_id: '11111111-1111-1111-1111-111111111110' },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+          upsert: upsertMock,
+        }
+      }
+      throw new Error('Unexpected table: ' + table)
+    })
+
+    const res = await POST(makeSignedRequest({
+      event_type: 'handoff_state',
+      phone_number_id: PHONE_ID,
+      channel: 'clientes',
+      contact_phone: '+244900000001',
+      conversation_id: convId,
+      paused: true,
+      operation_id: opId,
+      occurred_at: nowIso,
+    }))
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({
+      updated: true,
+      channel: 'clientes',
+      paused: true,
+      conversation_id: convId,
+    })
+    expect(upsertMock).toHaveBeenCalledWith(
+      {
+        conversation_id: convId,
+        channel: 'clientes',
+        paused: true,
+        operation_id: opId,
+        sync_status: 'confirmed',
+        requested_at: nowIso,
+        confirmed_at: nowIso,
+      },
+      { onConflict: 'conversation_id,channel' }
+    )
+    expect(rpcMock).not.toHaveBeenCalled()
+
+    // Stale replay (older than confirmed_at) must not overwrite
+    upsertMock.mockClear()
+    const olderIso = new Date(Date.now() - 60_000).toISOString()
+    const newerIso = new Date().toISOString()
+    fromMock.mockImplementation((table: string) => {
+      if (table === 'conversations') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: vi.fn().mockResolvedValue({ data: { id: convId }, error: null }),
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'kiesse_channel_handoffs') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: { confirmed_at: newerIso, operation_id: '22222222-2222-2222-2222-222222222222' },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+          upsert: upsertMock,
+        }
+      }
+      throw new Error('Unexpected table: ' + table)
+    })
+
+    const staleRes = await POST(makeSignedRequest({
+      event_type: 'handoff_state',
+      phone_number_id: PHONE_ID,
+      channel: 'clientes',
+      contact_phone: '+244900000001',
+      conversation_id: convId,
+      paused: false,
+      operation_id: '33333333-3333-3333-3333-333333333333',
+      occurred_at: olderIso,
+    }))
+    expect(staleRes.status).toBe(200)
+    await expect(staleRes.json()).resolves.toEqual({
+      updated: false,
+      duplicate: true,
+      channel: 'clientes',
+      conversation_id: convId,
+    })
+    expect(upsertMock).not.toHaveBeenCalled()
+  })
 })
