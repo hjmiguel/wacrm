@@ -39,6 +39,25 @@ export async function POST(request: Request) {
   const event = parseMirrorEvent(raw, config.phoneNumberIds)
   if (!event) return Response.json({ error: 'invalid_event' }, { status: 422 })
 
+  // This isolated branch must not ingest live customers merely because the
+  // producer used a valid signature and a matching Meta service number.
+  const pilotPhone = process.env.KIESSE_MIRROR_PILOT_PHONE
+  if (!pilotPhone || !/^\+2449\d{8}$/.test(pilotPhone))
+    return Response.json({ error: 'outside_pilot' }, { status: 403 })
+  if ((event.event_type === 'message' || event.event_type === 'handoff_state') &&
+      event.contact_phone !== pilotPhone)
+    return Response.json({ error: 'outside_pilot' }, { status: 403 })
+  if (event.event_type === 'quote_event') {
+    const pilotHash = process.env.KIESSE_MIRROR_PILOT_QUOTE_HASH
+    if (!pilotHash || !/^[a-f0-9]{16,128}$/i.test(pilotHash) ||
+        event.contact_phone_hash !== pilotHash.toLowerCase())
+      return Response.json({ error: 'outside_pilot' }, { status: 403 })
+  }
+  // Status events cannot add contacts: their RPC updates only a previously
+  // accepted account/channel receipt. Never allowlist the commercial 504
+  // as a second customer; its unrelated conversations must stay outside.
+
+
   // The only side effect is the transaction below. Never call an AI,
   // outbound API, automation engine, or Meta webhook from this route.
   try {
