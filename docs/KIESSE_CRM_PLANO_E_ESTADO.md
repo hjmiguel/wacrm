@@ -4652,3 +4652,13 @@ Com autorização expressa da gestão às 13:41–13:42 WAT (22/12/2026) para ex
    - **Idempotência confirmada:** verificado às 13:53:14 WAT após múltiplos ciclos de 1 minuto — `kiesse_sales_followup_log` manteve exactamente 2 registos, sem duplicados.
 
 5. **Invariantes preservadas:** nenhum cutover do canal `050`; nenhum template submetido à Meta; envio automático pelo número de teste do CRM mantém-se desligado; webhook/callback de produção Kiesse Clientes, `g_proxypay_sandbox` e backups preservados.
+
+### 5.47 Publicação do painel de seguimento proactivo no CRM (22/12/2026)
+
+Com autorização expressa da gestão às 13:58 WAT (22/12/2026) para publicar no `crm.mbanji.ao` o painel editável do seguimento proactivo de venda:
+
+1. **Publicação:** o conteúdo do branch `kiesse/sales-followup-panel` (commit `18f071c4`, 5 ficheiros, só adições) foi publicado em `main` no commit `ac1a55f`. A árvore de `main` ficou idêntica à do branch (mesmo tree `5c39c997`).
+2. **Deploy:** o deploy automático do Hostinger concluiu às 13:00 UTC (14:00 WAT), com checkout de `ac1a55f` e compilação bem-sucedida. A versão activa passou a `01a29dd5-f9b7-726e-910b-898b11b86b1f`. O build contém a rota `api/kiesse/sales-followup` e o painel na página `/agents`.
+3. **Verificação:** `GET /api/kiesse/sales-followup` sem sessão devolve `HTTP 401`, como esperado para uma rota só de administração. O painel aparece no separador de configuração do agente Kiesse Clientes, na conta do workspace Mbanji, que tem o canal Clientes 501 associado.
+4. **Estado do seguimento após o deploy:** `kiesse_sales_followup_enabled=1`, `pilot_only=0`. O registo tem 3 envios: sessão `123` e sessão `126` às 13:49 WAT, e novo passo 1 da sessão `123` às 13:56 WAT. Este último não é duplicado: o cliente respondeu «Ver outras opções» às 13:51 WAT, recebeu a lista às 13:51 WAT e voltou a ficar em silêncio, o que iniciou um novo ciclo.
+5. **Invariantes:** nenhum cutover do canal `050`; nenhum template submetido à Meta; envio automático pelo número de teste do CRM mantém-se desligado.
