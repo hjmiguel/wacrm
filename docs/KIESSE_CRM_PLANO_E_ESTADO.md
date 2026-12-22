@@ -4531,3 +4531,44 @@ Alteração de configuração autorizada pela gestão em 22/12/2026 às `10:52 W
 7. **Invariantes (sem cutover):** `whatsapp_config` do workspace Mbanji = `0` (total `1`, número de teste); webhooks Meta do `050` (`1421467607726047`) e do `501` (`1257422020797773`) = `https://mbanji.ao/webhooks/whatsapp`, sem `override_callback_uri` (leitura Graph API); `KIESSE_PARTNER_PILOT_ENABLED = true` e `partner-worker.php` em execução pelo cron (emissor nativo `050` activo); fila nativa `050` `inbox 109`, `outbox 110`, `statuses 225`; `kiesse_crm_brain_partner_050_enabled = 1`; `ai_configs` do workspace Mbanji inactivo; fluxos `4 draft` / `2 archived`; ProxyPay `g_proxypay_sandbox` vazio (OFF), entidade `11367`; mensagens no CRM desde `09:50 WAT` = `0` (última mensagem registada às `08:25 WAT`); **0** WhatsApp e **0** emails enviados. Número de produção Kiesse Clientes não tocado; envio automático do CRM não activado.
 
 8. **Falta antes do cutover piloto do `050`:** aprovação explícita do cutover pela gestão; pausar o emissor nativo do `050` (`KIESSE_PARTNER_PILOT_ENABLED=false` e cron `partner-worker.php`), criar a linha `050` em `whatsapp_config` do workspace Mbanji e definir `override_callback_uri` apenas no `050`; teste ponta-a-ponta com `<parceiro piloto autorizado>` (`MENU`, toque numa opção, `PAINEL` de uso único com repetição bloqueada, dados bancários apenas via portal web, aprovar/recusar reserva, handoff para o comercial com a apresentação v2). Toques de resposta rápida de template no `050` continuam sem seguir para a ponte.
+
+
+### 5.44 Aplicação das propostas da auditoria de templates, UX e menus Kiesse (22/12/2026)
+
+Alterações autorizadas pela gestão em 22/12/2026 (11:48 WAT), **sem cutover do 050**, sem edição/submissão de templates na Meta e sem envio de qualquer mensagem WhatsApp ou email.
+
+1. **Configuração Primeiro — inventário e parâmetros expostos no painel:**
+   - **Configuração existente inventariada:** painel `Admin -> Settings -> Whatsapp Settings` (`KiesseSettingsManager` + `kiesse_setting_audit_logs`) já gere templates por função, allowlists piloto, TTLs e texto de «Próximos passos».
+   - **Novos parâmetros editáveis expostos no painel** (com validação, permissões administrativas e auditoria em `kiesse_setting_audit_logs`):
+     - `kiesse_partner_menu_header` (omissão: `Kiesse Parceiros · Mbanji`, máx. 60 caracteres);
+     - `kiesse_partner_menu_footer` (omissão: `Mbanji · Kiesse Parceiros`, máx. 60 caracteres);
+     - `kiesse_partner_welcome_text` (texto opcional de boas-vindas de parceiros verificados, suporta `{nome}`, máx. 500 caracteres, sem menção a sessão de 15 minutos);
+     - `kiesse_partner_cta_buttons_enabled` (booleano, omissão: `1` — botões CTA URL em mensagens de sessão);
+     - `kiesse_client_menu_buttons_enabled` (booleano, omissão: `0` — desligado por omissão para zero risco em clientes reais do 501);
+     - `kiesse_client_menu_pilot_allowlist` (allowlist E.164 opcional para piloto do menu de 3 botões no 501);
+     - `kiesse_client_menu_fallback_threshold` (inteiro 1–5, omissão: `2` — limiar de mensagens consecutivas não entendidas para fallback no 501).
+
+2. **P1 — Correcções prioritárias aplicadas:**
+   - **P1.1 Número legível da reserva (`id`) nos 5 templates legados do 501:** substituído `booking->code` (hash hexadecimal de 32 caracteres) por `(string) $booking->id` em `booking_created`, `payment_confirmed`, `host_payment_confirmed` (e fallback de texto), `host_checkin_reminder_v6` e `payment_pending`. Os textos aprovados na Meta não foram editados.
+   - **P1.2 Boas-vindas WhatsApp após registo (`kiesse_welcome_enabled = 1`, `kiesse_welcome_template` vazio):** verificado que nenhum dos 45 templates aprovados nas WABAs 501 e 050 é adequado para boas-vindas gerais de registo (1 parâmetro: primeiro nome). Opção mantida intacta sem desligar nem criar template; opções documentadas para decisão da gestão (aprovar template dedicado `kiesse_user_welcome` ou desligar a opção no painel).
+   - **P1.3 Remoção de «A sessão é válida por 15 minutos» e normalização PT-AO/PT-PT:** removida a frase contraditória com o acesso contínuo A2 na boas-vindas de parceiros verificados; normalizada a marca para `Kiesse Parceiros` (sem «2.0») e rodapé único `Mbanji · Kiesse Parceiros`; corrigidos acentos e termos brasileiros em respostas determinísticas de parceiros e no serviço de clientes.
+   - **P1.4 Carrossel «Ver opção» (`<parceiro piloto autorizado>`):** confirmado por leitura de código (`KiesseQuoteViewerController.php`, `QuoteViewerCarousel.php`, `quote-viewer.blade.php`) que `/kiesse/cotacao/{token}` permanece estritamente só de leitura (P1.V: sem botão de reserva, sem checkout e sem widget WhatsApp clicável). Nenhuma mensagem enviada.
+
+3. **P2 — Melhorias visuais e de interacção aplicadas/preparadas:**
+   - **P2.5 Menu de Parceiros em 4 secções com pendentes no topo:** `Prioridade` (`Pedidos pendentes (N)` com contagem real de reservas em `processing` do parceiro), `Reservas` (`Próximas reservas`), `Anúncios` (`Anúncios e calendário`, `Preços e tarifas`) e `Conta` (`Receitas`, `Aceder ao painel`, `Apoio ao parceiro`) — 7 linhas no total (limite Meta: 10), com cabeçalho e rodapé configuráveis no painel. Suportado no emissor nativo (`KiessePartnerWorker`), na ponte CRM (`CrmBrainController`) e no cliente WhatsApp (`WhatsappClient::sendInteractiveSectionedList`), com fallback automático para texto simples.
+   - **P2.6 Botões CTA URL em mensagens de sessão (janela de 24 h):** `PAINEL` (`Abrir o painel` com ligação temporária de uso único), `DADOS BANCÁRIOS` (`Abrir a Mbanji` → portal web autenticado; regra permanente de dados bancários exclusivamente via web mantida), e aprovação de reserva com Referência Multicaixa em janela aberta (`Ver a minha reserva` + estrutura limpa). Fallback automático para texto em caso de rejeição Meta.
+   - **P2.7 Menu inicial de 3 botões e fallback no Clientes 501 (preparado, NÃO activado):** desenvolvido em `AgentService.php` (`Pesquisar e reservar`, `Consultar reserva` — ajustado a 17 caracteres para cumprir o limite de 20 caracteres da Meta — e `Falar com a equipa`) e fallback após `N` mensagens consecutivas não entendidas (omissão: `2`). Mantido **desligado por omissão** (`kiesse_client_menu_buttons_enabled = 0`) para evitar qualquer impacto nos clientes reais do 501 antes de validação explícita da gestão ou teste em allowlist piloto.
+
+4. **Propostas de templates v2 preparadas (sem submeter à Meta):**
+   - Guardadas em ficheiro local de auditoria (`propostas_templates_v2.md`) para revisão da gestão: `kiesse_partner_payment_confirmed_v2`, `kiesse_partner_new_booking_v2`, `kiesse_partner_checkin_reminder` (050), `kiesse_partner_payment_expired_v2`, `kiesse_booking_approved_multicaixa_v2`, `kiesse_payment_expiring_reminder_v2`, `kiesse_payment_expired_cancelled_v2` e opção `kiesse_user_welcome`.
+
+5. **Ficheiros alterados e backups (`.bak-20261222-tpl`):**
+   - 14 ficheiros alterados em `bc-cms` (`SendWhatsappBookingListen.php`, `SendWhatsappUpdateBookingListen.php`, `WhatsappSendCheckinCheckoutReminders.php`, `WhatsappSendPaymentFollowups.php`, `WhatsappClient.php`, `SettingClass.php`, `KiesseSettingsManager.php`, `whatsapp.blade.php`, `KiessePartnerAgentService.php`, `PartnerReservationCommands.php`, `KiessePartnerWorker.php`, `CrmBrainController.php`, `KiesseClientDecisionNotifier.php`, `AgentService.php`), todos com backup prévio `.bak-20261222-tpl` confirmado no servidor.
+
+6. **Verificações efectuadas:**
+   - `php -l` sem erros nos 13 ficheiros PHP alterados; compilação Blade + `php -l` sem erros em `whatsapp.blade.php`.
+   - Teste *dry-run* em memória (sem envios): boas-vindas sem «15 minutos», menu em 4 secções (7 linhas) com `Pedidos pendentes (N)` no topo, `kiesse_client_menu_buttons_enabled = 0`.
+   - `GET https://mbanji.ao/` → `HTTP 200`.
+
+7. **Invariantes preservados:**
+   - Sem cutover do `050`; emissor nativo `050` e cron não pausados; webhooks, `override_callback_uri` e `whatsapp_config` intactos; nenhum template criado, editado, submetido ou apagado na Meta; **0** WhatsApp e **0** emails enviados; envio automático do CRM não activado; `g_proxypay_sandbox` e entidade `11367` intactos; canal Clientes `501` na Meta não tocado.
