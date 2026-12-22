@@ -4486,3 +4486,24 @@ Correcção autorizada pela gestão em 22/12/2026 às `09:39 WAT`, **sem cutover
 6. **Invariantes:** `whatsapp_config` sem linha `050` (única linha: número de teste); filtro `Parceiros 050` activo com 1 número piloto; `kiesse_crm_brain_partner_050_enabled = 1`; `KIESSE_PARTNER_PILOT_ENABLED = true`; fila nativa `050` `inbox 109 done`, `outbox 110 sent`; ProxyPay `g_proxypay_sandbox` vazio (OFF), entidade `11367`; `main` do CRM continua `a9b60a7`; variáveis do painel Hostinger não alteradas; **0** WhatsApp e **0** emails enviados.
 
 7. **Falta antes do cutover piloto do `050`:** publicar a branch do CRM (decisão da gestão); incluir `1421467607726047` em `KIESSE_BRAIN_PHONE_NUMBER_IDS` no processo em execução (painel Hostinger, decisão da gestão); aprovação explícita do cutover; pausar o emissor nativo do `050`, criar a linha `050` em `whatsapp_config`, definir `override_callback_uri` só no `050`; teste ponta-a-ponta com o piloto (`MENU`, toque, `PAINEL`, dados bancários web-only, aprovar/recusar reserva). Toques de resposta rápida de template no `050` continuam sem seguir para a ponte (igual ao comportamento anterior do CRM).
+
+
+### 5.42 Publicação no CRM da correcção da ponte 050 (listas, botões e toques) (22/12/2026)
+
+Publicação autorizada pela gestão em 22/12/2026 às `09:49 WAT`, **sem cutover**.
+
+1. **Verificações antes de publicar:**
+   - `main` de `hjmiguel/wacrm` continuava em `a9b60a7`, ancestral directo da branch `kiesse/fase2-bridge-interactive-050` (`d004086`).
+   - Na branch: `tsc --noEmit` 0 erros; `vitest` **197/197 ficheiros, 2 147/2 147 testes PASS**.
+   - Comportamento actual inalterado enquanto o CRM não receber o `050`: o único número ligado ao CRM é o número de teste (`whatsapp_config` = 1 linha, conta de teste), que não tem filtro piloto; nesse canal os toques continuam a ser ignorados (a verificação do canal de parceiros exige filtro activo com `require_verified_partner`, e falha fechada). Pedidos de texto mantêm o mesmo corpo ( `interactive_id` só é enviado quando existe) e respostas de texto seguem o mesmo envio. Listas/botões só são aceites quando a resposta da ponte vem marcada `channel = parceiros`, o que só acontece para o `050`.
+
+2. **Publicação em `main`:** conteúdo da branch publicado em dois commits, sem force-push e em avanço directo a partir de `a9b60a7`: `07147eb` e **`0330133`**. Árvore de `main` idêntica à da branch `d004086`.
+
+3. **Deploy automático Hostinger:** versão `01a29cf1-99b7` a partir de `main`, commit `0330133`, `Deployment completed` (cerca de `09:52 WAT`). O build publicado contém o código novo da ponte (literais `interactive_id` e `fallback_text` presentes; ausentes na versão anterior `01a29ce1`).
+   - `GET https://crm.mbanji.ao/api/health` → `HTTP 200` `{"status":"ok","database":"ok"}`.
+   - Webhook CRM: `GET` com token inválido → `403`; `POST` sem assinatura → `401`; `POST` com assinatura inválida → `401`.
+   - Nota: os pushes da branch de documentação geram deploys de *preview* no Hostinger (`preview attached`), sem substituir a versão de produção.
+
+4. **Invariantes:** `whatsapp_config` do workspace Mbanji = `0` (sem linha `050`); webhooks Meta do `050` e do `501` = `https://mbanji.ao/webhooks/whatsapp` (sem override, leitura Graph API); `KIESSE_PARTNER_PILOT_ENABLED = true` (emissor nativo `050` activo); fila nativa `050` `inbox 109 done`, `outbox 110 sent`; `kiesse_crm_brain_partner_050_enabled = 1`; ProxyPay `g_proxypay_sandbox` vazio (OFF), entidade `11367`; `KIESSE_BRAIN_PHONE_NUMBER_IDS` e variáveis do painel Hostinger não alterados; **0** WhatsApp e **0** emails enviados.
+
+5. **Falta antes do cutover piloto do `050`:** incluir `1421467607726047` em `KIESSE_BRAIN_PHONE_NUMBER_IDS` no processo em execução do CRM (painel Hostinger, decisão da gestão); aprovação explícita do cutover; pausar o emissor nativo do `050`, criar a linha `050` em `whatsapp_config` do workspace Mbanji e definir `override_callback_uri` apenas no `050`; teste ponta-a-ponta com o piloto (`MENU`, toque, `PAINEL`, dados bancários web-only, aprovar/recusar reserva). Toques de resposta rápida de template no `050` continuam sem seguir para a ponte.
