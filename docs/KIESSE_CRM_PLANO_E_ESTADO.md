@@ -4697,3 +4697,47 @@ Com autorização expressa da gestão às 14:43 WAT (22/12/2026) para executar o
    - Seguimento proactivo de vendas do **501** (`enabled = 1`, `pilot_only = 0`) intacto.
    - Backups existentes preservados (nenhum ficheiro ou registo alterado, pelo que não foram criados novos backups de escrita).
    - Nenhuma mensagem de teste enviada a pessoas reais; nenhum teste piloto executado.
+### 5.49 Cutover piloto Fase 2 — Canal Parceiros 050 em modo híbrido (2026-12-22, 17:04 WAT)
+
+Após a aprovação da **Opção A** (regra de exclusão mútua por canal em vez de por conta) para desbloquear o cutover piloto já aprovado em 5.48, o canal **Parceiros 050** passou a ligação directa à Meta no CRM, mantendo o canal **Clientes 501** em espelho nativo no mesmo workspace.
+
+1. **Configuração vs. Desenvolvimento (CONFIGURAÇÃO PRIMEIRO):**
+   - **Desenvolvido (lacuna real de esquema SQL):** migração `supabase/migrations/085_kiesse_per_channel_guard.sql` e actualização de `supabase/ci/tenant-write-checks.sql`, publicadas em `main` (commit `f36fb6a`). Não houve alteração de código TypeScript na aplicação nem nos 8 leitores existentes.
+   - **Configurado (sem código adicional):**
+     - CRM (Supabase): duas automações `keyword_match` de triagem (`411a3c16-878f-4b33-b89b-1530e85b46aa` e `50f9269b-139a-4247-b652-f9293a28f713`) desactivadas (`is_active = false`); as restantes 6 automações mantidas activas.
+     - CRM (Supabase): conversa partilhada do `<parceiro piloto autorizado>` (`c3b08758-fe4c-400e-bf18-b96989795328`) reactivada (`ai_autoreply_disabled = false`) após confirmar ausência de handoff humano activo (`human_handoff_at` nulo e `parceiros` com `paused = false` em `kiesse_channel_handoffs`; `clientes` permanece `paused = true` no registo por canal).
+     - `mbanji.ao` (`core_settings`): `kiesse_partner_cta_buttons_enabled = 0` (valor anterior: ausente, omissão efectiva `1`), para `PAINEL` e avisos bancários web-only saírem em texto simples com URL. Nota: em caso de rollback para o emissor nativo, afecta também o formato desses avisos até repor o valor.
+     - `mbanji.ao` (emissor nativo e espelho): `~/.kiesse/pilot-config.json` com `enabled = false`, `KIESSE_PARTNER_AGENT_ENABLED=false` e `KIESSE_MIRROR_PHONE_NUMBER_IDS` reduzido apenas ao canal **501** (eliminando duplicação do **050** no Inbox).
+     - CRM (Supabase): canal **050** movido atomicamente de `kiesse_mirror_accounts` para `whatsapp_config` (`status = connected`, tokens encriptados com AES-256-GCM e `app_secret_binding` calculado sem exposição de segredos).
+     - Meta Graph API: `override_callback_uri` definido **apenas** no número **050** para `https://crm.mbanji.ao/api/whatsapp/webhook`. Callback da aplicação e canal **501** intactos.
+
+2. **Migração 085 e funções SQL actualizadas:**
+   - Além de `public.guard_kiesse_mirror_channel()`, a auditoria live identificou **4 funções SQL adicionais** com exclusão ao nível do `account_id` que partiriam o espelho do **501** e a sincronização de reservas ao inserir o **050** em `whatsapp_config`:
+     - `guard_kiesse_mirror_channel()`: exclusão mútua por `phone_number_id` (impede o mesmo canal em ambos os modos, inclusive entre contas diferentes; permite modo híbrido no mesmo workspace).
+     - `mirror_kiesse_event()`: validação por `phone_number_id` e preservação de `ai_autoreply_disabled` em `UPDATE` quando a conta é híbrida (evita que tráfego espelhado do **501** volte a pausar a IA directa do **050** na conversa partilhada; contas puramente em espelho mantêm comportamento original).
+     - `mirror_kiesse_status()`: validação por `phone_number_id`.
+     - `sync_kiesse_booking()` e `tick_kiesse_shadow_reminders()`: verificam canal espelhado activo cujo `phone_number_id` não esteja em `whatsapp_config`.
+   - Permissões preservadas em todas as 5 funções (`REVOKE ALL` de `public, anon, authenticated`; `EXECUTE` apenas para `service_role`).
+   - **Testes:** 9/9 verificações passaram em transacção revertida antes da aplicação (rejeição do **501** em `whatsapp_config`, modo híbrido aceite, rejeição do **050** em `kiesse_mirror_accounts`, `mirror_kiesse_event`/`status` bloqueiam **050** e aceitam **501** preservando `ai_autoreply_disabled = false`, conflito cross-account rejeitado, `sync_kiesse_booking` rejeita `parceiros` em espelho e aceita `clientes`, `tick_kiesse_shadow_reminders` sem erros). Após o cutover, 3/3 verificações live (revertidas) voltaram a passar.
+
+3. **Impacto nos 8 leitores de `kiesse_mirror_accounts`:**
+   - **5/8 totalmente funcionais com o 501 em espelho:** `kiesse-client-bookings`, `playground`, `sales-followup`, `metrics` e `mirror` (`GET`, reportando `mode: mirror` para o **501**).
+   - **3/8 com dependência explícita de `parceiros 050` em `kiesse_mirror_accounts`** (fora do caminho crítico de mensagens recebidas; não alterados para evitar desenvolvimento além da lacuna): `kiesse-decisions` (devolve desactivado), `kiesse-profiles` (devolve `not_allowed`) e `handoff.ts` (`getMirrorHandoffChannels` devolve apenas `clientes` como espelhado). Caso estes fluxos de painel/handoff sejam necessários com o **050** directo, deverão ser ajustados numa evolução dedicada.
+
+4. **Validação pré-cutover e estado após cutover (sem mensagens de teste enviadas):**
+   - Fila nativa do **050** reconciliada antes da pausa: `inbox` 111/111 `done`, `outbox` 112/112 `sent`, `statuses` 229 (`delivered`: 117, `sent`: 112), 0 pendentes/erros.
+   - Verificação `appsecret_proof` na Meta confirmou que o token dedicado do **050** pertence à app oficial Mbanji.
+   - Endpoint webhook do CRM validado: `GET` com token correcto → `HTTP 200` (challenge devolvido); `GET` com token inválido → `HTTP 403`; `POST` com assinatura inválida → `HTTP 401`.
+   - Leitura Meta pós-override:
+     - **050**: `CONNECTED`, qualidade `GREEN`, `webhook_configuration.phone_number = https://crm.mbanji.ao/api/whatsapp/webhook`.
+     - **501**: `CONNECTED`, qualidade `GREEN`, apenas `webhook_configuration.application = https://mbanji.ao/webhooks/whatsapp` (sem override).
+   - Nota operacional: `KIESSE_PARTNER_PILOT_ENABLED` manteve-se `true` (`KiessePartnerNotifier` continua a enfileirar alertas de novas reservas na fila local, sem envio duplicado); enquanto `pilot-config.json` estiver `enabled = false`, o `partner-worker.php` não drena essa fila.
+   - **Nota sobre testes reais:** nenhuma mensagem de teste foi enviada a pessoas reais e nenhum teste ponta-a-ponta do piloto foi executado por automação. O teste real fica a cargo do operador no telemóvel do `<parceiro piloto autorizado>` (saudação/acesso contínuo, `MENU`, `PAINEL` em texto com URL, reservas, dados bancários apenas web, handoff para **504**, ausência de respostas duplicadas).
+
+5. **Invariantes e backups preservados:**
+   - Canal **Clientes 501** e callback da aplicação na Meta intactos; envio automático do CRM não activado para o **501**.
+   - `g_proxypay_sandbox` vazio e entidade ProxyPay `11367` intactos.
+   - Seguimento proactivo de vendas do **501** (`enabled = 1`, `pilot_only = 0`) intacto.
+   - Filtro `kiesse_inbound_pilot_gates` do **050** mantido restrito ao `<parceiro piloto autorizado>` e `require_verified_partner = true`.
+   - Backups com sufixo `.bak-20261222-guard050` criados sem apagar backups anteriores (ficheiros de configuração nos servidores e snapshot de funções/registos SQL em ambiente controlado).
+   - Rollback disponível (< 2 min): desactivar/remover linha **050** em `whatsapp_config`, limpar `override_callback_uri` do **050** na Meta, restaurar **050** em `kiesse_mirror_accounts` e em `KIESSE_MIRROR_PHONE_NUMBER_IDS`, repor `pilot-config.json` `enabled = true` e `KIESSE_PARTNER_AGENT_ENABLED=true`, e opcionalmente repor `kiesse_partner_cta_buttons_enabled` e as 2 automações.
