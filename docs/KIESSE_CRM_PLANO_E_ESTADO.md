@@ -4572,3 +4572,50 @@ Alterações autorizadas pela gestão em 22/12/2026 (11:48 WAT), **sem cutover d
 
 7. **Invariantes preservados:**
    - Sem cutover do `050`; emissor nativo `050` e cron não pausados; webhooks, `override_callback_uri` e `whatsapp_config` intactos; nenhum template criado, editado, submetido ou apagado na Meta; **0** WhatsApp e **0** emails enviados; envio automático do CRM não activado; `g_proxypay_sandbox` e entidade `11367` intactos; canal Clientes `501` na Meta não tocado.
+
+
+### 5.45 Seguimento proactivo de venda no WhatsApp Clientes 501 — preparado e desligado (22/12/2026)
+
+Pedido da gestão em 22/12/2026 (13:12 WAT): «Seguimento da venda, ser proactivo não relativo» — quando um cliente pede algo no WhatsApp de Clientes `501` e deixa de responder, a Kiesse deve retomar a conversa como um vendedor. Indicações seguintes (13:13 WAT): primeiro contacto aos **5 minutos** sem resposta (parâmetro em minutos, mínimo 5, omissão 5); segundo e último contacto às **24 horas**; o primeiro seguimento deve disparar também depois de o cliente receber opções/resultados (carrossel, cotação, lista), não só depois de proposta formal. Referência de tom: pergunta curta que retoma o interesse, oferta concreta para avançar e botões. Tudo **desligado por omissão**, **sem agendamento** e **sem envios**.
+
+1. **Configuração Primeiro — inventário:**
+   - Já existia `kiesse:send-followups` (`KiesseLeadFollowups`): só leads WhatsApp em `proposal_sent`, lembretes fixos às 2 h e 24 h, exige `kiesse_followup_template` (vazio) e não está no agendamento. Mantido intacto.
+   - `whatsapp:send-payment-followups` (lembrete de referência Multicaixa a expirar) existe, também fora do agendamento; não foi alterado.
+   - Painel `Admin -> Settings -> Whatsapp Settings` já tinha validação central e auditoria (`KiesseSettingsManager`, `kiesse_setting_audit_logs`).
+   - Pontos de paragem observados nas conversas do 501 (leitura): depois de opções/resultados/cotação; depois do resumo antes de confirmar o pedido; durante a qualificação (a Kiesse faz uma pergunta e o cliente não responde); depois do resumo do pedido à espera do parceiro; depois da aprovação à espera de pagamento. Os dois últimos já têm reserva criada e ficam fora deste seguimento (há fluxos próprios de expiração e de lembrete de pagamento).
+   - Lacuna: nenhum mecanismo cobria paragens após opções/resultados nem prazos em minutos, nem mensagem de sessão com botões. Por isso foi desenvolvido código novo, com parâmetros no painel.
+
+2. **Desenvolvido:**
+   - `modules/Whatsapp/Services/KiesseSalesFollowupService.php`: selecciona conversas do 501 cuja última mensagem é da Kiesse e classifica o ponto de paragem (`opcoes_cotacao`, `resumo_confirmacao`, `qualificacao`). Exclui opt-out, atendimento humano, parceiros, conversas encaminhadas à equipa, quem já reservou/pagou, reservas em curso (`processing`/`unpaid`), conversas antigas e números fora da lista piloto.
+   - 1.º contacto após o prazo em minutos contado desde a última mensagem da Kiesse; 2.º e último após o prazo em horas. Dentro da janela de 24 h desde a última mensagem do cliente: mensagem de sessão com 3 botões (`Continuar o pedido`, `Ver outras opções`, `Falar com a equipa`; todos ≤ 20 caracteres). Fora da janela: apenas template UTILITY configurado; com o template vazio não envia.
+   - Idempotência: tabela nova `kiesse_sales_followup_log` com chave única (sessão, ciclo = última mensagem do cliente, passo). As mensagens de seguimento ficam no histórico com `kind = sales_followup` e não reiniciam o relógio de silêncio.
+   - Comando `kiesse:sales-followup {--dry-run} {--show-texts}`, registado em `bootstrap/app.php`. Desligado, termina sem enviar nem escrever. **Não** foi acrescentado ao `Kernel` nem a cron.
+   - Migração `database/migrations/2026_12_22_133000_create_kiesse_sales_followup_log.php` aplicada (tabela vazia).
+
+3. **Parâmetros novos no painel (validação, permissões administrativas e auditoria):**
+   - `kiesse_sales_followup_enabled` (omissão `0`); `kiesse_sales_followup_pilot_only` (omissão `1`); `kiesse_sales_followup_pilot_allowlist` (vazia = ninguém enquanto só piloto);
+   - `kiesse_sales_followup_first_delay_minutes` (5–1440, omissão `5`); `kiesse_sales_followup_second_delay_hours` (1–168, omissão `24`, tem de ser posterior ao 1.º); `kiesse_sales_followup_max_reminders` (1–2, omissão `2`); `kiesse_sales_followup_max_age_hours` (1–168, omissão `24`, não retoma conversas paradas há mais tempo);
+   - `kiesse_sales_followup_stages` (subconjunto de `opcoes_cotacao,resumo_confirmacao,qualificacao`; vazio = todos); `kiesse_sales_followup_template` (vazio) e `kiesse_sales_followup_template_lang` (`pt_PT`);
+   - `kiesse_sales_followup_text_first`, `kiesse_sales_followup_text_second` (até 900 caracteres, só `{destino}`), `kiesse_sales_followup_novelty_text` (até 300 caracteres, opcional).
+   - Nenhum destes parâmetros foi gravado: todos usam os valores por omissão (seguimento desligado).
+
+4. **Testes (sem envios):**
+   - Comando real desligado: «Seguimento proactivo desligado… nenhuma mensagem enviada».
+   - `--dry-run` com a configuração real: 0 candidatos (lista piloto vazia).
+   - Avaliação em memória ignorando a lista piloto: 2 candidatos (1.º contacto, modo sessão, ponto `opcoes_cotacao`); restantes ignorados por opt-out, atendimento humano, parceiro, encaminhamento à equipa, reserva em curso, conversa antiga, fora da janela sem template ou sem pedido identificado.
+   - Limite temporal verificado: a +3 min não é candidato; a +5 e +6 min é candidato ao 1.º contacto.
+   - Simulação de envio com emissor falso dentro de transacção revertida: 1.ª execução 2 envios simulados com 3 botões; 2.ª execução imediata 0 (sem duplicados); às +24 h, sem template, nada; com template hipotético, 2.º contacto por template. Após reversão: 0 linhas de parâmetros, 0 linhas de registo, histórico das sessões inalterado.
+   - Validação: 4 min, 1441, texto não numérico rejeitados; 5 aceite; máximo de lembretes 3 rejeitado; marcador `{nome}` rejeitado; HTML removido.
+
+5. **Frequência necessária para cumprir os 5 minutos:** o agendador do Laravel corre `kiesse:mirror-flush` a cada minuto (entregas cerca de 20–35 s após criação), pelo que uma execução por minuto daria o 1.º contacto entre 5 e cerca de 6 minutos. Nada foi agendado; para cumprir os 5 minutos faltaria acrescentar `kiesse:sales-followup` ao agendamento com frequência de um minuto, apenas após autorização da gestão.
+
+6. **Sobras corrigidas (backups `.bak-20261222-sobras`):**
+   - `SendWhatsappBookingListen.php`: texto de recurso ao anfitrião passa de «Código: <hash>» para «Reserva #<id>».
+   - `PartnerReservationCommands.php`: «Identidade de parceiro verificada por 15 minutos.» passa a «Identidade de parceiro verificada.» (lógica inalterada).
+   - `KiesseSiteBookingNotificationService.php`: aviso WhatsApp ao cliente de reserva feita no site mostrava «#<id> (<hash>)»; passa a mostrar só «#<id>».
+
+7. **Template de seguimento proposto:** preparado em ficheiro local para revisão da gestão; não criado nem submetido à Meta.
+
+8. **Verificações:** `php -l` sem erros em todos os ficheiros alterados; `GET https://mbanji.ao/` → `HTTP 200`.
+
+9. **Invariantes:** seguimento desligado e não agendado; 0 mensagens WhatsApp enviadas; nenhum template criado/submetido na Meta; sem cutover do `050`; webhooks, `whatsapp_config`, flags de piloto, `g_proxypay_sandbox`, entidade `11367` e canal `501` na Meta intactos; envio automático do CRM não activado; cotação `/kiesse/cotacao/{token}` continua só de leitura (P1.V).
