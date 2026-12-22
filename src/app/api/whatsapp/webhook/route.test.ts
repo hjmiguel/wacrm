@@ -61,6 +61,16 @@ vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
     from(table: string) {
       switch (table) {
+        case 'kiesse_inbound_pilot_gates':
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: () => Promise.resolve({ data: null, error: null }),
+                }),
+              }),
+            }),
+          }
         case 'whatsapp_config':
           return {
             select: (columns: string) => ({

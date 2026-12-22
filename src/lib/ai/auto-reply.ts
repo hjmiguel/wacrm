@@ -18,6 +18,7 @@ import {
   loadKiesseBridgeConfig,
   type KiesseBridgeConfig,
 } from './kiesse-bridge'
+import { evaluateInboundPilotGate } from '@/lib/kiesse/inbound-pilot-gate'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -31,6 +32,10 @@ interface DispatchArgs {
    *  a typing indicator (which also marks it read) is shown while the
    *  reply is generated. Optional so older callers keep working. */
   inboundMessageId?: string
+  /** Optional inbound Meta phone_number_id for multi-number routing & pilot gate. */
+  phoneNumberId?: string
+  /** Optional sender phone (digits or E.164) for pilot gate checks. */
+  senderPhone?: string
 }
 
 /**
@@ -65,6 +70,31 @@ export async function dispatchInboundToAiReply(
 
   try {
     const db = supabaseAdmin()
+
+    // Configurable per-channel inbound pilot / verified-partner gate.
+    // Inert by default (returns allowed=true when no enabled gate exists).
+    if (args.phoneNumberId) {
+      let gateSenderPhone = args.senderPhone ?? ''
+      if (!gateSenderPhone) {
+        const { data: gateContact } = await db
+          .from('contacts')
+          .select('phone')
+          .eq('id', contactId)
+          .maybeSingle()
+        gateSenderPhone = typeof gateContact?.phone === 'string' ? gateContact.phone : ''
+      }
+      const gate = await evaluateInboundPilotGate(db, {
+        accountId,
+        phoneNumberId: args.phoneNumberId,
+        senderPhone: gateSenderPhone,
+      })
+      if (!gate.allowed) {
+        console.info(
+          `[kiesse pilot gate] suppressed AI auto-reply on phone_number_id=${args.phoneNumberId} reason=${gate.reason}`,
+        )
+        return
+      }
+    }
 
     // Kiesse brain bridge: inert unless KIESSE_BRAIN_* env is set, and then
     // only for the allowlisted phone_number_id(s). Everything else falls
@@ -262,11 +292,14 @@ async function dispatchViaKiesse(
     inboundMessageId,
   } = args
 
-  const { data: wa } = await db
+  let waQuery = db
     .from('whatsapp_config')
     .select('phone_number_id')
     .eq('account_id', accountId)
-    .maybeSingle()
+  if (args.phoneNumberId) {
+    waQuery = waQuery.eq('phone_number_id', args.phoneNumberId)
+  }
+  const { data: wa } = await waQuery.maybeSingle()
   if (!wa || !bridge.phoneNumberIds.has(String(wa.phone_number_id))) {
     return false
   }
@@ -316,9 +349,10 @@ async function dispatchViaKiesse(
   // longer, so refresh it until the answer is back.
   let typingTimer: ReturnType<typeof setInterval> | undefined
   try {
-    await showTypingIndicator(db, accountId, inboundMessageId)
+    const waPhoneNumberId = String(wa.phone_number_id)
+    await showTypingIndicator(db, accountId, inboundMessageId, waPhoneNumberId)
     typingTimer = setInterval(() => {
-      void showTypingIndicator(db, accountId, inboundMessageId)
+      void showTypingIndicator(db, accountId, inboundMessageId, waPhoneNumberId)
     }, 20_000)
 
     let result
@@ -328,6 +362,7 @@ async function dispatchViaKiesse(
         phone,
         wamid: inboundMessageId,
         text: latestUserMessage(messages),
+        phoneNumberId: waPhoneNumberId,
         history: messages.map((m) => ({
           role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
           text: m.content,
@@ -381,6 +416,7 @@ async function dispatchViaKiesse(
         contactId,
         text,
         aiGenerated: true,
+        phoneNumberId: waPhoneNumberId,
       })
     }
     return true
@@ -414,12 +450,12 @@ async function showTypingIndicator(
   db: ReturnType<typeof supabaseAdmin>,
   accountId: string,
   inboundMessageId: string,
+  targetPhoneNumberId?: string,
 ): Promise<void> {
   try {
-    const { phoneNumberId, accessToken } = await loadAccountMetaCredentials(
-      db,
-      accountId,
-    )
+    const { phoneNumberId, accessToken } = targetPhoneNumberId
+      ? await loadAccountMetaCredentials(db, accountId, targetPhoneNumberId)
+      : await loadAccountMetaCredentials(db, accountId)
     await sendTypingIndicator({
       phoneNumberId,
       accessToken,

@@ -153,6 +153,8 @@ export interface CallKiesseArgs {
   text: string
   /** Recent conversation (oldest first), already including `text`. */
   history: KiesseHistoryItem[]
+  /** Optional Meta phone_number_id so Kiesse routes 050 (Partners) vs 501 (Clients). */
+  phoneNumberId?: string
   fetchImpl?: typeof fetch
   now?: () => number
 }
@@ -168,12 +170,16 @@ export async function callKiesseBrain(
   const fetchImpl = args.fetchImpl ?? fetch
   const now = args.now ?? Date.now
 
-  const body = JSON.stringify({
+  const payload: Record<string, unknown> = {
     phone: digitsOnly(phone),
     wamid,
     text,
     history: history.slice(-MAX_HISTORY),
-  })
+  }
+  if (args.phoneNumberId && args.phoneNumberId.trim()) {
+    payload.phone_number_id = args.phoneNumberId.trim()
+  }
+  const body = JSON.stringify(payload)
   const timestamp = String(Math.floor(now() / 1000))
 
   let res: Response

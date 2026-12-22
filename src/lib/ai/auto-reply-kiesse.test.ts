@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
   callKiesseBrain: vi.fn(),
   state: {
     wa: { phone_number_id: '1230650276808429' } as Record<string, unknown> | null,
+    gate: null as Record<string, unknown> | null,
+    partnerIdentity: null as Record<string, unknown> | null,
+    waEqFilters: [] as Array<[string, unknown]>,
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
     contact: { phone: '+244 946 229 416' } as Record<string, unknown> | null,
@@ -50,10 +53,19 @@ vi.mock('./admin-client', () => ({
             ? h.state.conv
             : table === 'contacts'
               ? h.state.contact
-              : null
+              : table === 'kiesse_inbound_pilot_gates'
+                ? h.state.gate
+                : table === 'kiesse_partner_identities'
+                  ? h.state.partnerIdentity
+                  : null
       const chain: Record<string, unknown> = {}
       for (const m of ['select', 'eq', 'in', 'order', 'limit', 'is']) {
-        chain[m] = () => chain
+        chain[m] = (...fnArgs: unknown[]) => {
+          if (table === 'whatsapp_config' && m === 'eq') {
+            h.state.waEqFilters.push([String(fnArgs[0]), fnArgs[1]])
+          }
+          return chain
+        }
       }
       chain.maybeSingle = () => Promise.resolve({ data: single(), error: null })
       chain.then = (res: (v: unknown) => unknown) =>
@@ -225,5 +237,78 @@ describe('dispatchInboundToAiReply — Kiesse bridge', () => {
     expect(h.engineSendText).not.toHaveBeenCalled()
     expect(h.state.updates).toHaveLength(0)
     spy.mockRestore()
+  })
+
+  it('resolves whatsapp_config by phone_number_id and forwards phoneNumberId to KiesseBrain (050 vs 501)', async () => {
+    process.env.KIESSE_BRAIN_URL = 'https://mbanji.ao/api/kiesse/crm/reply'
+    process.env.KIESSE_BRAIN_SECRET = 's'.repeat(64)
+    process.env.KIESSE_BRAIN_PHONE_NUMBER_IDS = '1257422020797773,1421467607726047'
+    h.state.wa = { phone_number_id: '1421467607726047' }
+    h.callKiesseBrain.mockResolvedValue({
+      replies: [{ type: 'text', text: 'Olá parceiro 050!' }],
+      handoff: { requested: false, reason: '', summary: '' },
+      degraded: false,
+    })
+    await dispatchInboundToAiReply({
+      ...ARGS,
+      phoneNumberId: '1421467607726047',
+      senderPhone: '+244946229416',
+    })
+    expect(h.state.waEqFilters).toContainEqual(['phone_number_id', '1421467607726047'])
+    expect(h.callKiesseBrain).toHaveBeenCalledWith(
+      expect.objectContaining({ phoneNumberId: '1421467607726047' }),
+    )
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ phoneNumberId: '1421467607726047' }),
+    )
+  })
+
+  it('suppresses AI auto-reply when 050 pilot gate is enabled and sender is an unverified partner', async () => {
+    process.env.KIESSE_BRAIN_URL = 'https://mbanji.ao/api/kiesse/crm/reply'
+    process.env.KIESSE_BRAIN_SECRET = 's'.repeat(64)
+    process.env.KIESSE_BRAIN_PHONE_NUMBER_IDS = '1421467607726047'
+    h.state.wa = { phone_number_id: '1421467607726047' }
+    h.state.gate = {
+      account_id: 'acc-1',
+      phone_number_id: '1421467607726047',
+      enabled: true,
+      require_verified_partner: true,
+      pilot_allowlist: ['244946229416'],
+    }
+    h.state.partnerIdentity = null
+    await dispatchInboundToAiReply({
+      ...ARGS,
+      phoneNumberId: '1421467607726047',
+      senderPhone: '+244923000111',
+    })
+    expect(h.callKiesseBrain).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('allows verified pilot partner through 050 pilot gate to KiesseBrain', async () => {
+    process.env.KIESSE_BRAIN_URL = 'https://mbanji.ao/api/kiesse/crm/reply'
+    process.env.KIESSE_BRAIN_SECRET = 's'.repeat(64)
+    process.env.KIESSE_BRAIN_PHONE_NUMBER_IDS = '1421467607726047'
+    h.state.wa = { phone_number_id: '1421467607726047' }
+    h.state.gate = {
+      account_id: 'acc-1',
+      phone_number_id: '1421467607726047',
+      enabled: true,
+      require_verified_partner: true,
+      pilot_allowlist: ['244946229416'],
+    }
+    h.state.partnerIdentity = { id: 'pid-1', approval_status: 'active', revoked_at: null }
+    h.callKiesseBrain.mockResolvedValue({
+      replies: [{ type: 'text', text: 'Painel pronto.' }],
+      handoff: { requested: false, reason: '', summary: '' },
+      degraded: false,
+    })
+    await dispatchInboundToAiReply({
+      ...ARGS,
+      phoneNumberId: '1421467607726047',
+      senderPhone: '+244946229416',
+    })
+    expect(h.callKiesseBrain).toHaveBeenCalledTimes(1)
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
   })
 })

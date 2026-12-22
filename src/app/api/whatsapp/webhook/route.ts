@@ -27,6 +27,7 @@ import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
+import { evaluateInboundPilotGate } from '@/lib/kiesse/inbound-pilot-gate'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
   applyBroadcastRecipientStatus,
@@ -433,7 +434,8 @@ async function processWebhook(
           // Default ON: the column is NOT NULL DEFAULT TRUE, but a row
           // read before migration 039 lands would have it undefined,
           // and losing attachments is the failure mode worth avoiding.
-          config.mirror_inbound_media !== false
+          config.mirror_inbound_media !== false,
+          phoneNumberId
         )
       }
     }
@@ -619,7 +621,8 @@ async function processMessage(
   accessToken: string,
   // Per-account opt-out for the inbound-media mirror (migration 039).
   // See parseMessageContent for what it turns off.
-  mirrorMedia: boolean
+  mirrorMedia: boolean,
+  phoneNumberId: string
 ) {
   // Phone number OR business-scoped user ID — Meta sends only the
   // latter for a sender who has adopted a WhatsApp username (#519).
@@ -852,7 +855,24 @@ async function processMessage(
   // no active flows take the runner's early-exit "no_match" path
   // basically for free (one indexed SELECT for the active run).
   // ============================================================
-  const flowResult = await dispatchInboundToFlows({
+  // Configurable per-channel inbound pilot / verified-partner gate.
+  // Inert by default; when enabled for a channel (e.g. Partners 050),
+  // suppresses automated flows, automations and AI replies for disallowed senders
+  // while keeping the inbound message visible in the inbox.
+  const pilotGate = await evaluateInboundPilotGate(supabaseAdmin(), {
+    accountId,
+    phoneNumberId,
+    senderPhone: contactRecord.phone ?? message.from ?? '',
+  })
+  if (!pilotGate.allowed) {
+    console.info(
+      `[kiesse pilot gate] suppressed automated inbound on phone_number_id=${phoneNumberId} reason=${pilotGate.reason}`,
+    )
+  }
+
+  const flowResult = !pilotGate.allowed
+    ? { consumed: false }
+    : await dispatchInboundToFlows({
     accountId,
     userId: configOwnerUserId,
     contactId: contactRecord.id,
@@ -889,7 +909,7 @@ async function processMessage(
   // BEFORE the trigger dispatch so the message that parks a run can
   // never also resume it. Flows still win: only checked if no flow
   // consumed the message. Never throws.
-  const automationConsumed = flowConsumed
+  const automationConsumed = !pilotGate.allowed || flowConsumed
     ? false
     : await resumeAwaitingReply({
         accountId,
@@ -937,7 +957,7 @@ async function processMessage(
   // logging zero steps. `runAutomationsForTrigger` owns its own try/catch
   // and never throws; the `.catch` is belt-and-braces so one trigger
   // type's failure can't skip the rest of the loop.
-  for (const triggerType of automationTriggers) {
+  for (const triggerType of (pilotGate.allowed ? automationTriggers : [])) {
     await runAutomationsForTrigger({
       accountId,
       triggerType,
@@ -957,7 +977,7 @@ async function processMessage(
   // the account has enabled it. Awaited inside `after()` (same reason as
   // the webhook dispatch below); `dispatchInboundToAiReply` owns its
   // eligibility gates + try/catch and never throws.
-  if (!contentConsumed && !interactiveReplyId && inboundText.trim()) {
+  if (pilotGate.allowed && !contentConsumed && !interactiveReplyId && inboundText.trim()) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,
@@ -966,6 +986,8 @@ async function processMessage(
       // Lets the bot show "typing…" (and mark the message read) while
       // the reply is generated.
       inboundMessageId: message.id,
+      phoneNumberId,
+      senderPhone: contactRecord.phone ?? message.from ?? '',
     })
   }
 
