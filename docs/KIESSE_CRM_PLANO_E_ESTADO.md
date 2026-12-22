@@ -4741,3 +4741,18 @@ Após a aprovação da **Opção A** (regra de exclusão mútua por canal em vez
    - Filtro `kiesse_inbound_pilot_gates` do **050** mantido restrito ao `<parceiro piloto autorizado>` e `require_verified_partner = true`.
    - Backups com sufixo `.bak-20261222-guard050` criados sem apagar backups anteriores (ficheiros de configuração nos servidores e snapshot de funções/registos SQL em ambiente controlado).
    - Rollback disponível (< 2 min): desactivar/remover linha **050** em `whatsapp_config`, limpar `override_callback_uri` do **050** na Meta, restaurar **050** em `kiesse_mirror_accounts` e em `KIESSE_MIRROR_PHONE_NUMBER_IDS`, repor `pilot-config.json` `enabled = true` e `KIESSE_PARTNER_AGENT_ENABLED=true`, e opcionalmente repor `kiesse_partner_cta_buttons_enabled` e as 2 automações.
+
+
+### 5.50 Validação real do piloto no canal Parceiros 050 após o cutover híbrido (2026-12-22, 17:48–17:49 WAT)
+
+O operador confirmou que o teste no telemóvel do `<parceiro piloto autorizado>` funcionou. A verificação nos registos do CRM e da fila nativa confirma o seguinte, sem qualquer mensagem de teste enviada pela automação:
+
+1. **Trocas observadas na conversa do piloto** (`c3b08758-fe4c-400e-bf18-b96989795328`), todas com estado `delivered`:
+   - 17:48:25 WAT — entrada `Painel`. 17:48:37 WAT — uma resposta do bot, em texto simples, com a ligação temporária de acesso ao painel de parceiro (uso único, validade de 10 minutos). Não foi pedido novo login nem código.
+   - 17:48:42 WAT — entrada `Menu`. 17:48:49 WAT — uma resposta interactiva do bot, com saudação e pedido para escolher uma opção.
+   - 17:48:58 WAT — escolha interactiva `Pedidos pendentes`. 17:49:08 WAT — uma resposta do bot com o resumo das reservas do piloto (0 à espera de decisão, 6 com disponibilidade aprovada a aguardar pagamento, 0 confirmadas e pagas).
+2. **Sem duplicação:** 3 mensagens de entrada e 3 respostas do bot desde o cutover das 17:04 WAT. A fila nativa do **050** não registou entradas nem saídas depois das 11:06 WAT, e `pilot-config.json` continua `enabled = false`. A conversa do piloto permanece com `ai_autoreply_disabled = false`.
+3. **Modo híbrido mantido:** o **050** continua em `whatsapp_config` com `status = connected`; `kiesse_mirror_accounts` contém apenas o **501**. O canal `parceiros` em `kiesse_channel_handoffs` continua `paused = false`.
+4. **Não exercitado nesta troca:** pedido de dados bancários e pedido de atendimento humano. Esses dois pontos do roteiro de validação continuam por confirmar no telemóvel do piloto.
+5. **Âmbito:** o filtro do **050** permanece restrito ao `<parceiro piloto autorizado>`. Não houve expansão a outros parceiros, nem alteração do **501**, nem rollback.
+
