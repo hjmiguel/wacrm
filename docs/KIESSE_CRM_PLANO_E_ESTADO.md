@@ -4449,3 +4449,40 @@ Preparação de publicação autorizada pela gestão em 22/12/2026, **sem cutove
    - **Nova lacuna detectada:** `KiessePartnerAgentService::handle()` devolve o `MENU` como mensagem `type = "list"` (lista interactiva), e `CrmBrainController::replyForPartner050()` só converte `text`, `buttons` e `interactive`; as listas são descartadas e o CRM ficaria sem resposta. Também falta confirmar que botões/listas chegam ao parceiro como interactivos (o CRM só recebe texto) e o `interactive_id` dos toques. Correcção necessária antes do cutover.
 
 7. **Invariantes finais (cutover continua em HOLD):** `whatsapp_config` do workspace Mbanji = `0`; `ai_configs` OFF; fluxos 4 P1 `draft` / 2 `archived`; 8/8 automações internas ON; webhook Meta do `050` e do `501` = `https://mbanji.ao/webhooks/whatsapp` (sem override); `KIESSE_PARTNER_PILOT_ENABLED = true` (emissor nativo `050` activo); fila `050` `inbox 109 done`, `outbox 110 sent`; ProxyPay `g_proxypay_sandbox = ""`, entidade `11367`; **0** mensagens WhatsApp e **0** emails enviados.
+
+
+### 5.41 Correcção da ponte 050 para listas, botões e toques do parceiro (22/12/2026)
+
+Correcção autorizada pela gestão em 22/12/2026 às `09:39 WAT`, **sem cutover**. Regra **CONFIGURAÇÃO PRIMEIRO**: reutilizados o `KiessePartnerAgentService`, os emissores interactivos já existentes no CRM (`engineSendInteractiveButtons` / `engineSendInteractiveList`), o `interactive_reply_id` já guardado pelo webhook e o filtro piloto por canal; só foi desenvolvida a lacuna de transporte.
+
+1. **Lacuna (secção 5.40):** a ponte `CrmBrainController` descartava as respostas `type = list` do agente de Parceiros (incluindo o `MENU`) e convertia os botões em texto; o CRM só aceitava respostas `type = text` e só enviava texto; o webhook do CRM não encaminhava toques (`interactive`) para a ponte, e o CRM não enviava `interactive_id`.
+
+2. **Backups:** `modules/Whatsapp/Controllers/CrmBrainController.php.bak-20261222-bridge` (`mbanji.ao`); no CRM, `<ficheiro>.bak-20261222-bridge` para `webhook/route.ts`, `auto-reply.ts`, `kiesse-bridge.ts` e `meta-send.ts` (cópias locais, não versionadas). Backups anteriores preservados.
+
+3. **`mbanji.ao` (`bc-cms`), commit local `bd4abeb`:**
+   - `CrmBrainController::replyForPartner050()` passa a devolver `buttons` e `list` com a estrutura nativa (`items[{id,title,description}]`, `button`, `section`), com os limites da Meta (lista até 10 linhas, título 24; botões até 3, título 20) e `fallback_text` em texto simples. Sem itens válidos, volta a texto.
+   - Um toque sem texto (`interactive_id` presente) passa a ser aceite apenas no canal `050`; no `501` continua `HTTP 422 invalid_payload`. O `interactive_id` já era lido e entregue a `KiessePartnerAgentService::handle($phone, $text, $interactiveId, $wamid)`, igual ao worker nativo.
+   - O ficheiro está no código servido pela `mbanji.ao`; o caminho `501` não foi alterado.
+
+4. **CRM (`wacrm`), branch `kiesse/fase2-bridge-interactive-050` (commits `f984af6`, `d004086`; árvore igual à local). Não publicado em `main`:**
+   - `kiesse-bridge.ts`: aceita `buttons`/`list` apenas quando a resposta vem marcada `channel = parceiros`; envia `interactive_id` só quando existe (pedidos de texto mantêm o mesmo corpo).
+   - `auto-reply.ts`: envia listas e botões pelos emissores interactivos existentes, usando o `phone_number_id` do canal; toques só seguem para a ponte se o canal tiver filtro piloto **activo** com `require_verified_partner = true` (configuração actual do `Parceiros 050`); nos outros canais os toques continuam ignorados. O texto do toque é o título da opção, como no worker nativo.
+   - `webhook/route.ts`: oferece à resposta automática os toques de botão/lista (`type = interactive`). Toques de resposta rápida de template (`type = button`) mantêm o tratamento anterior.
+   - `meta-send.ts`: `phoneNumberId` opcional nos emissores interactivos.
+   - Motivo para ficar em branch: publicar em `main` dispara deploy automático do CRM; a alteração é inerte enquanto o CRM não receber o `050`, mas a publicação fica para decisão da gestão.
+   - Verificação: `tsc --noEmit` 0 erros; `vitest` **197/197 ficheiros, 2 147/2 147 testes PASS** (inclui 9 testes novos).
+
+5. **Dry-run (0 envios WhatsApp; transacções revertidas; envios para a Graph API/ProxyPay bloqueados por simulação HTTP; chamadas ao modelo de IA permitidas):**
+   - Piloto `MENU` → `HTTP 200`, `list` com 8 opções (`kiesse_partner_v2:menu_*`), botão `Ver opções`; estrutura igual ao nativo.
+   - Piloto `PAINEL` → `HTTP 200`, texto com link temporário do painel; igual ao nativo.
+   - Piloto `DADOS BANCARIOS` → `HTTP 200`, texto web-only (`mbanji.ao/login`); igual ao nativo.
+   - Toque na lista `menu_reservas` → reservas do parceiro; toque `menu_painel` sem texto → link do painel; `RESERVAS` → reservas. Estrutura igual ao nativo.
+   - Toque `menu_ajuda` → texto de ajuda; o tipo coincide com o nativo, o texto varia por ser resposta gerada por IA.
+   - Botões: sem reservas pendentes do piloto não houve resposta real com botões; a conversão de `buttons` foi validada com o próprio código da ponte (ids preservados, máximo 3, itens inválidos removidos).
+   - Parceiro não verificado `MENU` e toque → `HTTP 403 partner_pilot_blocked`.
+   - `501` texto e sem `phone_number_id` → `AgentService::replyForCrm()` inalterado; `501` sem texto → `422`.
+   - Envios WhatsApp/externos bloqueados = 0. Uma primeira passagem bloqueou também o modelo de IA e por isso `menu_reservas`/`RESERVAS` devolveram a mensagem de indisponibilidade; repetida com o modelo permitido, o resultado foi o correcto.
+
+6. **Invariantes:** `whatsapp_config` sem linha `050` (única linha: número de teste); filtro `Parceiros 050` activo com 1 número piloto; `kiesse_crm_brain_partner_050_enabled = 1`; `KIESSE_PARTNER_PILOT_ENABLED = true`; fila nativa `050` `inbox 109 done`, `outbox 110 sent`; ProxyPay `g_proxypay_sandbox` vazio (OFF), entidade `11367`; `main` do CRM continua `a9b60a7`; variáveis do painel Hostinger não alteradas; **0** WhatsApp e **0** emails enviados.
+
+7. **Falta antes do cutover piloto do `050`:** publicar a branch do CRM (decisão da gestão); incluir `1421467607726047` em `KIESSE_BRAIN_PHONE_NUMBER_IDS` no processo em execução (painel Hostinger, decisão da gestão); aprovação explícita do cutover; pausar o emissor nativo do `050`, criar a linha `050` em `whatsapp_config`, definir `override_callback_uri` só no `050`; teste ponta-a-ponta com o piloto (`MENU`, toque, `PAINEL`, dados bancários web-only, aprovar/recusar reserva). Toques de resposta rápida de template no `050` continuam sem seguir para a ponte (igual ao comportamento anterior do CRM).
