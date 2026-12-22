@@ -157,18 +157,29 @@ BEGIN
  INSERT INTO kiesse_mirror_accounts(account_id,phone_number_id) VALUES (a,'90000000001');
 
  BEGIN
-  INSERT INTO kiesse_mirror_accounts(account_id,phone_number_id) VALUES(b,'90000000003');
+  -- Same phone_number_id cannot be both direct (b has 90000000002) and mirrored.
+  INSERT INTO kiesse_mirror_accounts(account_id,phone_number_id) VALUES(b,'90000000002');
   RAISE EXCEPTION 'expected mirror guard';
  EXCEPTION WHEN raise_exception THEN
-  IF SQLERRM <> 'mirror account must not have a WhatsApp configuration' THEN RAISE; END IF;
+  IF SQLERRM <> 'mirror channel must not have a WhatsApp configuration' THEN RAISE; END IF;
  END;
  BEGIN
+  -- Same phone_number_id cannot be both mirrored (a has 90000000001) and direct.
   INSERT INTO whatsapp_config(user_id,account_id,phone_number_id,access_token)
-  VALUES ('a1000000-0000-4000-8000-000000000001',a,'90000000004','synthetic');
+  VALUES ('a1000000-0000-4000-8000-000000000001',a,'90000000001','synthetic');
   RAISE EXCEPTION 'expected direct send guard';
  EXCEPTION WHEN raise_exception THEN
-  IF SQLERRM <> 'direct WhatsApp configuration forbidden for mirror account' THEN RAISE; END IF;
+  IF SQLERRM <> 'direct WhatsApp configuration forbidden for mirror channel' THEN RAISE; END IF;
  END;
+ -- Hybrid mode: different phone_number_id on the same account is allowed.
+ INSERT INTO kiesse_mirror_accounts(account_id,phone_number_id,enabled) VALUES(b,'90000000003',true);
+ BEGIN
+  PERFORM mirror_kiesse_event(b,'90000000002','wamid.hybridblk','+15550100002','inbound','blocked',t,false);
+  RAISE EXCEPTION 'expected direct channel mirror rejection';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'mirror channel unavailable' THEN RAISE; END IF;
+ END;
+ DELETE FROM kiesse_mirror_accounts WHERE account_id=b AND phone_number_id='90000000003';
  BEGIN
   PERFORM mirror_kiesse_event(a,'90000000001','wamid.disabled','+15550100001','inbound','disabled',t,false);
   RAISE EXCEPTION 'expected disabled mirror rejection';
