@@ -2067,3 +2067,42 @@ Validação pedida pela gestão em 22/12/2026, após preencher o `ProxyPay Sandb
    - Reconfirmação final: `g_proxypay_enable = "1"`, `g_proxypay_entity_id = "11367"`, `g_proxypay_api_key` SET, `g_proxypay_sandbox_api_key` SET; **`g_proxypay_sandbox = "1"` continua LIGADO** (não estava OFF como previsto).
    - **Pendente de decisão da gestão:** desligar `Enable ProxyPay Sandbox?` no painel (`Admin → Settings → Payment Settings → Multicaixa (ProxyPay)`) para repor o comportamento de produção `11367`.
    - **P3 continua DESACTIVADO**; `0/8` automações activas no CRM; `4` fluxos P1 em `draft`; `mbanji.ao` permanece emissor único Meta.
+
+### 5.36 Execução Fase 0 + Fase 1 — Backups pré-cutover, teste sombra CRM, automações internas e piloto 050 sem duplicação (22/12/2026)
+
+Execução aprovada pela gestão em 22/12/2026 do plano gradual de activação do CRM / pré-cutover P3 (Fase 0 + Fase 1), segundo a regra permanente **CONFIGURAÇÃO PRIMEIRO**: **0 código novo** na aplicação; apenas leitura, configuração existente e scripts temporários de verificação, removidos após execução.
+
+1. **Fase 0 — Backups frescos (fora do repositório, segredos redigidos):**
+   - `mbanji.ao`: `core_settings` com `name LIKE 'kiesse_%' OR name LIKE 'whatsapp_%' OR name LIKE 'g_proxypay_%'` — **65** linhas; valores de chaves com `api_key`/`token`/`secret`/`password` substituídos por `[REDACTED_SET]`/`[EMPTY]`.
+   - CRM (Supabase, workspace Mbanji): `flows` (6), `flow_nodes` (65), `automations` (8) + `automation_steps` (17), `kiesse_agent_profiles` (2), `ai_configs` (1, chaves redigidas), `whatsapp_config` (0), `kiesse_partner_identities` (1).
+   - Backups anteriores preservados (nenhum apagado).
+
+2. **Fase 1A — Auditoria das 8 automações do workspace Mbanji:**
+   | Automação | Gatilho | Passos | Classificação | Estado |
+   |---|---|---|---|---|
+   | Kiesse — Alerta SLA aprovação parceiro | `deal_stage_changed` | `wait` 12h → `condition` (etiqueta) → `add_tag` | 100% interna | **ON** |
+   | Kiesse — Escalonamento para atendimento humano | `tag_added` («Atendimento humano») | `add_tag` («Prioridade Humana») → `assign_conversation` | 100% interna | **ON** |
+   | Kiesse — Nova reserva pendente (alerta parceiro) | `deal_stage_changed` | `condition` (etiqueta) → `remove_tag` | 100% interna | **ON** |
+   | Kiesse — Pagamento Multicaixa confirmado | `deal_stage_changed` | 3× `remove_tag` | 100% interna | **ON** |
+   | Kiesse — Reserva aprovada (resumo e referência Multicaixa) | `deal_stage_changed` | 2× `remove_tag` | 100% interna | **ON** |
+   | Kiesse — Reserva recusada ou expirada | `deal_stage_changed` | 3× `remove_tag` | 100% interna | **ON** |
+   | Kiesse — Triagem de novos pedidos | `keyword_match` (lista vazia) | `create_deal` | 100% interna | **ON** |
+   | Kiesse Parceiros — Triagem de pedidos | `keyword_match` (lista vazia) | `create_deal` | 100% interna | **ON** |
+
+   - Resultado: **8/8 activadas** às `07:52:46 WAT`; **0** mantidas OFF por envio externo (nenhum passo `send_*`, template ou webhook). Os templates referidos nas descrições estão apenas «preparados no texto».
+   - Alcance real limitado: o CRM não tem `whatsapp_config` no workspace Mbanji (não recebe webhooks Meta) e o motor não dispara `deal_stage_changed` a partir de mudanças de estágio; as duas triagens têm lista de palavras-chave vazia e, pelo motor (`triggerMatches`), nunca correspondem. `automation_logs = 0`.
+
+3. **Fase 1B — Teste sombra (leitura, 0 mensagens):**
+   1. **Acesso contínuo A2 — PASS:** `mbanji.ao` tem 1 telefone formalmente verificado (`<parceiro piloto autorizado>`, `mbanji_user_id = 7`); 23 parceiros `publish`, dos quais **22** sem verificação formal. O espelho CRM `kiesse_partner_identities` contém exactamente 1 registo (`mbanji_user_id = 7`, `active`, `read_only = true`, não revogado). Perfil `parceiros` e fluxo «Parceiros — Boas-vindas e Autenticação» aplicam A2 e remetem números não verificados para o percurso nativo por e-mail.
+   2. **Dados bancários só na web — PASS com observação menor:** `KiessePartnerTools` devolve `web_only = true` e `https://mbanji.ao/login`; perfil `parceiros` e nó `handoff_auth` dizem o mesmo. Observação: o nó `handoff_anuncios` diz «dados bancários e operações sensíveis exigem step-up obrigatório», formulação ambígua (pode sugerir gestão bancária via WhatsApp após step-up); a rever antes da Fase 2.
+   3. **Handoff comercial (WhatsApp comercial 504) com template v2 — PASS com observação:** `mbanji.ao` usa `kiesse_commercial_handoff_template_name = kiesse_commercial_handoff_alert_v2`, `pt_PT`, destino WhatsApp comercial 504 nos dois canais. O espelho de templates do CRM não contém a v2 nem a v1 `kiesse_commercial_handoff_alert` (só o antigo `kiesse_handoff_alert`); os nós de handoff do CRM apenas marcam a conversa como pendente para a equipa, sem template. Sem impacto enquanto o CRM não for emissor.
+   4. **Isolamento 501/050 e espelho read-only — PASS:** perfis `clientes` (modo `test`) e `parceiros` (modo `test`) delimitam os canais e encaminham cruzamentos; etiquetas «Clientes 501» e «Parceiros 050» existem; identidade espelhada é `read_only`.
+   5. **Pipelines/templates/keywords — PASS com observação:** os 4 fluxos P1 estão em `draft` com gatilho `manual`; palavras-chave de teste (`kiesse-*-teste`) existem apenas nos 2 fluxos `archived`. Observação: 2 nós de rascunho contêm o texto «[Rascunho / modo sombra]», que não deve chegar a utilizadores se os fluxos forem publicados sem revisão.
+
+4. **Fase 1C — Piloto `kiesse_partner_legacy_050_pilot_enabled = 1`:**
+   - Allowlist verificada antes da activação: o flag é limitado por `kiesse_partners_v2_pilot_allowlist`, que contém **exactamente 1** número (`<parceiro piloto autorizado>`).
+   - Activação via `KiesseSettingsManager::updateSettingWithAudit` (`"0"` → `"1"`) às `07:52:53 WAT`, **auditoria id 49** em `kiesse_setting_audit_logs`.
+   - Dry-run do resolvedor `KiessePartnerLegacyBridgeService::resolve` (sem envios): para o piloto, `host_booking_created` → `partner_050` (`kiesse_partner_new_booking`), ou `skip_deduplicated` quando a reserva está `processing` e o notificador de parceiros está activo; `host_payment_confirmed` → `partner_050` (`kiesse_partner_payment_confirmed`); `host_checkin_reminder_v6` → `legacy_501` (`gap_no_050_template`, lacuna já conhecida). Para os outros 23 números testados (parceiros `publish` com telefone fora da allowlist + 1 sintético), os 3 templates resolvem `legacy_501` / `blocked_not_pilot`, igual ao comportamento com flag OFF.
+   - **Limitação importante:** `KiessePartnerLegacyBridgeService` continua a ser um resolvedor puro sem chamadas a partir de `SendWhatsappBookingListen`, `SendWhatsappUpdateBookingListen` ou `WhatsappSendCheckinCheckoutReminders` (decisão da secção 5.31: zero alterações nos envios legados enquanto P3 OFF). Portanto o flag ON **não altera ainda o envio real**: os `host_*` continuam a sair pela `501` como antes, inclusive para o piloto. A não-duplicação efectiva exige ligar o resolvedor aos listeners (desenvolvimento) ou tratá-la na Fase 2.
+
+5. **Invariantes finais:** `whatsapp_config = 0` no workspace Mbanji; `ai_configs.is_active = false`; fluxos: 4 P1 `draft`, 2 `archived`; `flow_runs = 0`, `automation_logs = 0`; `g_proxypay_sandbox = ""` (OFF), `g_proxypay_entity_id = "11367"`; **0** mensagens WhatsApp e **0** emails enviados; **P3 continua DESACTIVADO** e `mbanji.ao` permanece emissor único Meta.
