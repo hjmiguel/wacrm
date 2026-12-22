@@ -9,6 +9,8 @@ import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import {
   engineSendText,
+  engineSendInteractiveButtons,
+  engineSendInteractiveList,
   loadAccountMetaCredentials,
 } from '@/lib/flows/meta-send'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
@@ -36,6 +38,21 @@ interface DispatchArgs {
   phoneNumberId?: string
   /** Optional sender phone (digits or E.164) for pilot gate checks. */
   senderPhone?: string
+  /**
+   * Set only for a tap on a reply button / list row (Meta type
+   * 'interactive'): the tapped option id. Taps are forwarded to the
+   * Kiesse brain only on a channel configured as a verified-partner
+   * pilot gate; on every other channel they keep being ignored.
+   */
+  interactiveReplyId?: string | null
+  /** Visible title of the tapped option (the text the native 050 worker uses). */
+  interactiveReplyText?: string | null
+  /**
+   * Set for a quick-reply tap on a TEMPLATE (Meta type 'button').
+   * The native 050 worker treats it as plain text, so it is forwarded
+   * without an interactive id, and only on a verified-partner channel.
+   */
+  templateButtonTap?: boolean
 }
 
 /**
@@ -99,8 +116,16 @@ export async function dispatchInboundToAiReply(
     // Kiesse brain bridge: inert unless KIESSE_BRAIN_* env is set, and then
     // only for the allowlisted phone_number_id(s). Everything else falls
     // through to the normal BYO-provider path below.
+    const tap = Boolean(args.interactiveReplyId) || args.templateButtonTap === true
+    if (tap && !(await isVerifiedPartnerChannel(db, args.accountId, args.phoneNumberId))) {
+      // Same as before: taps never trigger the AI auto-reply outside the
+      // Partners channel.
+      return
+    }
+
     const bridge = loadKiesseBridgeConfig()
     if (bridge && (await dispatchViaKiesse(db, bridge, args))) return
+    if (tap) return // taps are only answered by the Kiesse partner brain
 
     const config = await loadAiConfig(db, accountId)
     if (!config || !config.autoReplyEnabled) return
@@ -268,6 +293,33 @@ export async function dispatchInboundToAiReply(
 }
 
 /**
+ * True when (account, phone_number_id) has an ENABLED inbound pilot gate
+ * that requires a verified partner — the configuration that marks the
+ * Partners channel. Missing table / lookup error → false (fail closed,
+ * taps stay ignored as before).
+ */
+async function isVerifiedPartnerChannel(
+  db: ReturnType<typeof supabaseAdmin>,
+  accountId: string,
+  phoneNumberId?: string,
+): Promise<boolean> {
+  const id = (phoneNumberId ?? '').trim()
+  if (!id) return false
+  try {
+    const { data, error } = await db
+      .from('kiesse_inbound_pilot_gates')
+      .select('enabled, require_verified_partner')
+      .eq('account_id', accountId)
+      .eq('phone_number_id', id)
+      .maybeSingle()
+    if (error || !data) return false
+    return data.enabled === true && data.require_verified_partner === true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Auto-reply through the Kiesse brain (see kiesse-bridge.ts). Returns true
  * when this account's WhatsApp number is allowlisted — i.e. the inbound was
  * handled here, whether or not a reply was sent — and false when the normal
@@ -323,8 +375,12 @@ async function dispatchViaKiesse(
   if (conv.ai_autoreply_disabled) return true // paused / handed off
   if ((conv.ai_reply_count ?? 0) >= bridge.maxReplies) return true
 
+  const tap = Boolean(args.interactiveReplyId) || args.templateButtonTap === true
+  const tapText = (args.interactiveReplyText ?? '').trim()
   const messages = await buildConversationContext(db, conversationId)
-  if (messages.length === 0) return true
+  // Interactive taps are stored as content_type='interactive', which the
+  // text-only context excludes; use the tapped title like the native worker.
+  if (messages.length === 0 && !tap) return true
 
   const acctLimit = checkRateLimit(
     `ai-autoreply:${accountId}`,
@@ -361,8 +417,11 @@ async function dispatchViaKiesse(
         config: bridge,
         phone,
         wamid: inboundMessageId,
-        text: latestUserMessage(messages),
+        text: tap ? tapText : latestUserMessage(messages),
         phoneNumberId: waPhoneNumberId,
+        ...(tap && args.interactiveReplyId
+          ? { interactiveId: args.interactiveReplyId }
+          : {}),
         history: messages.map((m) => ({
           role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
           text: m.content,
@@ -399,7 +458,11 @@ async function dispatchViaKiesse(
       }
     }
 
-    for (const text of result.replies) {
+    const outbound =
+      result.outbound && result.outbound.length > 0
+        ? result.outbound
+        : result.replies.map((text) => ({ type: 'text' as const, text }))
+    for (const reply of outbound) {
       const { data: claimed, error: claimErr } = await db.rpc(
         'claim_ai_reply_slot',
         { conversation_id: conversationId, max_replies: bridge.maxReplies },
@@ -409,15 +472,42 @@ async function dispatchViaKiesse(
         break
       }
       if (claimed !== true) break
-      await engineSendText({
+      const target = {
         accountId,
         userId: configOwnerUserId,
         conversationId,
         contactId,
-        text,
-        aiGenerated: true,
         phoneNumberId: waPhoneNumberId,
-      })
+      }
+      if (reply.type === 'buttons') {
+        await engineSendInteractiveButtons({
+          ...target,
+          bodyText: reply.text,
+          buttons: reply.items.map((i) => ({ id: i.id, title: i.title })),
+        })
+      } else if (reply.type === 'list') {
+        await engineSendInteractiveList({
+          ...target,
+          bodyText: reply.text,
+          buttonLabel: reply.button,
+          sections: [
+            {
+              title: reply.section,
+              rows: reply.items.map((i) => ({
+                id: i.id,
+                title: i.title,
+                ...(i.description ? { description: i.description } : {}),
+              })),
+            },
+          ],
+        })
+      } else {
+        await engineSendText({
+          ...target,
+          text: reply.text,
+          aiGenerated: true,
+        })
+      }
     }
     return true
   } finally {
