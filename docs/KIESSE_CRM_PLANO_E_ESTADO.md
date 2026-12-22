@@ -2106,3 +2106,43 @@ Execução aprovada pela gestão em 22/12/2026 do plano gradual de activação d
    - **Limitação importante:** `KiessePartnerLegacyBridgeService` continua a ser um resolvedor puro sem chamadas a partir de `SendWhatsappBookingListen`, `SendWhatsappUpdateBookingListen` ou `WhatsappSendCheckinCheckoutReminders` (decisão da secção 5.31: zero alterações nos envios legados enquanto P3 OFF). Portanto o flag ON **não altera ainda o envio real**: os `host_*` continuam a sair pela `501` como antes, inclusive para o piloto. A não-duplicação efectiva exige ligar o resolvedor aos listeners (desenvolvimento) ou tratá-la na Fase 2.
 
 5. **Invariantes finais:** `whatsapp_config = 0` no workspace Mbanji; `ai_configs.is_active = false`; fluxos: 4 P1 `draft`, 2 `archived`; `flow_runs = 0`, `automation_logs = 0`; `g_proxypay_sandbox = ""` (OFF), `g_proxypay_entity_id = "11367"`; **0** mensagens WhatsApp e **0** emails enviados; **P3 continua DESACTIVADO** e `mbanji.ao` permanece emissor único Meta.
+
+
+### 5.37 Ajustes pré-Fase 2 no CRM e ligação piloto 050 nos listeners legados (22/12/2026)
+
+Preparação final pré-Fase 2 aprovada pela gestão em 22/12/2026, segundo a regra permanente **CONFIGURAÇÃO PRIMEIRO**: os 3 ajustes no CRM foram feitos **só por configuração/dados existentes** (0 código); a ligação do resolvedor piloto `050` aos listeners legados é a **lacuna de desenvolvimento** já identificada na secção 5.36 (o resolvedor existia, mas nenhum listener o chamava), limitada ao piloto pela configuração existente (`kiesse_partner_legacy_050_pilot_enabled` + `kiesse_partners_v2_pilot_allowlist`, ambos editáveis e auditados no painel), sem números, regras ou destinos fixos no código.
+
+1. **Backups prévios:**
+   - CRM: `/workspace/mbanji-backups/crm-pre-fase2-adj-20261222.json` (fora do repositório) com as 3 linhas exactas de `flow_nodes` a alterar, os templates de handoff do espelho e o estado dos 6 fluxos.
+   - `bc-cms`: `modules/Whatsapp/Listeners/SendWhatsappBookingListen.php.bak-20261222`, `modules/Whatsapp/Listeners/SendWhatsappUpdateBookingListen.php.bak-20261222`, `modules/Whatsapp/Services/Crm/KiessePartnerLegacyBridgeService.php.bak-20261222` (não existia `.bak-20261222` anterior destes ficheiros). Backups anteriores preservados.
+
+2. **Ajustes de configuração no CRM (Supabase, workspace Mbanji):**
+   - **Nó `handoff_anuncios`** (fluxo «Kiesse Parceiros — Boas-vindas e Autenticação», `draft`): removida a formulação ambígua «dados bancários e operações sensíveis exigem step-up obrigatório»; passa a dizer que os **dados bancários são geridos exclusivamente no portal web autenticado (`https://mbanji.ao/login`), nunca via WhatsApp**.
+   - **Espelho de templates (`message_templates`):** a v1 `kiesse_commercial_handoff_alert` não estava registada no espelho (só o antigo `kiesse_handoff_alert`, mantido intacto). Adicionado `kiesse_commercial_handoff_alert_v2`: `Utility`, `pt_PT`, `APPROVED`, `meta_template_id = 1862374664801338`, cabeçalho de texto `Atendimento Mbanji`, corpo com as 5 variáveis (`*Canal:*`, `*Motivo:*`, `*Contexto:*`, `*Última questão:*`, `*Aceder ao painel:*`) e a frase final «Consulte o registo no painel autenticado para responder.», rodapé `Mbanji • Acompanhamento Comercial`, `kiesse_channel = all`, valores de exemplo fictícios. Nenhum template existente foi alterado ou apagado.
+   - **Nós em rascunho:** removido o marcador «[Rascunho / modo sombra]» de `decisao_parceiro` («Kiesse Clientes — Descoberta, Pedido de Reserva e Pagamento») e `apos_aprovacao` («Kiesse Parceiros — Aprovação/Recusa de Reserva e Operação»). Verificação: **0** nós com «modo sombra». Os fluxos mantêm-se **4 `draft` / 2 `archived`**.
+
+3. **Ligação do resolvedor piloto `050` nos listeners legados (`bc-cms`, commit local `48a0375`):**
+   - `KiessePartnerLegacyBridgeService::routeLegacyHostNotification()` (novo método no resolvedor existente): normaliza números AO de 9 dígitos para `244XXXXXXXXX` (como os listeners) antes de comparar com a allowlist, chama `resolve()` e:
+     - `partner_050` → envia **exclusivamente** pela WABA `050` (`WhatsappClient::forChannel('partners')`) com o template e parâmetros mapeados pelo resolvedor: `host_booking_created` → `kiesse_partner_new_booking` (5 parâmetros: primeiro nome do parceiro, serviço, início, fim, n.º da reserva) e `host_payment_confirmed` → `kiesse_partner_payment_confirmed` (4 parâmetros: n.º da reserva, serviço, datas, montante); devolve «tratado», pelo que o listener **não** envia o template legado nem o texto alternativo na `501`.
+     - `skip_deduplicated` (`host_booking_created` com reserva `processing` e notificador de parceiros activo) → não envia nada (o `KiessePartnerNotifier` já avisa na `050`) e suprime a `501`.
+     - `legacy_501` (flag OFF, fora da allowlist, template não mapeado) → devolve «não tratado» e o envio `501` segue **100% inalterado**.
+   - `SendWhatsappBookingListen` e `SendWhatsappUpdateBookingListen`: o bloco legado de envio ao anfitrião só corre se o método acima devolver «não tratado». A notificação ao hóspede não foi alterada.
+   - `host_checkin_reminder_v6` (`app/Console/Commands/WhatsappSendCheckinCheckoutReminders.php`) **não foi alterado** e continua na `501` (sem equivalente aprovado na `050`).
+   - **Comportamento em falha (sem duplicação):** se as credenciais da `050` estiverem indisponíveis, a Meta rejeitar o envio ou ocorrer excepção durante o envio `050`, a falha é registada no log e **não há fallback para a `501`** (evita duplicado em caso de entrega `050` tardia/ambígua). Se ocorrer excepção antes de decidir (leitura de configuração/resolvedor), mantém-se o envio legado `501`.
+   - **Reversão:** desligar `kiesse_partner_legacy_050_pilot_enabled` no painel repõe imediatamente o comportamento `501` para todos; em alternativa, restaurar os 3 `.bak-20261222`.
+
+4. **Validação isolada (dry-run com `Http::fake`, listeners reais invocados em memória sobre a reserva de teste #1000130, 0 mensagens reais):**
+   | Cenário | Chamadas `501` (host) | Chamadas `050` | Resultado |
+   |---|---|---|---|
+   | `BookingCreatedEvent`, `<parceiro piloto autorizado>` (9 dígitos como gravado), flag ON real | 0 | 1 (`kiesse_partner_new_booking`, 5 parâmetros válidos) | PASS |
+   | `BookingCreatedEvent`, parceiro fora da allowlist, flag ON | 1 (`host_booking_created`, 8 parâmetros como antes) | 0 | PASS |
+   | `BookingUpdatedEvent` (`paid`), `<parceiro piloto autorizado>`, flag ON real | 0 | 1 (`kiesse_partner_payment_confirmed`, 4 parâmetros válidos) | PASS |
+   | `BookingUpdatedEvent` (`paid`), parceiro fora da allowlist, flag ON | 1 (`host_payment_confirmed`, como antes) | 0 | PASS |
+   | `<parceiro piloto autorizado>`, flag OFF (override de teste no método partilhado, sem alterar a BD), `host_booking_created` e `host_payment_confirmed` | devolve «não tratado» → listener segue `501` | 0 | PASS |
+   | `host_booking_created` `processing` + notificador activo, piloto, flag ON | 0 | 0 (deduplicado) | PASS |
+   | `host_checkin_reminder_v6`, piloto, flag ON | `legacy_501` / `gap_no_050_template` | — | PASS |
+
+   - `php -l`: 0 erros de sintaxe nos 3 ficheiros editados. Script temporário de dry-run removido após execução.
+   - Observação pré-existente (não alterada): no template legado `host_payment_confirmed`, o parâmetro do código da reserva usa o valor devolvido por `$booking->code`.
+
+5. **Invariantes finais:** `whatsapp_config = 0` no workspace Mbanji; `ai_configs.is_active = false`; fluxos 4 P1 `draft` / 2 `archived`; `8/8` automações internas ON; `flow_runs = 0`, `automation_logs = 0`; `kiesse_partner_legacy_050_pilot_enabled = "1"` (só `<parceiro piloto autorizado>`); `g_proxypay_sandbox = ""` (OFF), `g_proxypay_entity_id = "11367"`; **0** mensagens WhatsApp e **0** emails enviados; **P3 continua DESACTIVADO** e `mbanji.ao` permanece emissor único Meta.
