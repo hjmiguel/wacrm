@@ -77,7 +77,7 @@ create or replace function public.redeem_invitation(
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_caller_id uuid := auth.uid();
   v_inv account_invitations%rowtype;
@@ -193,6 +193,6 @@ begin
 
   return v_inv.account_id;
 end;
-$;
+$$;
 
 commit;
