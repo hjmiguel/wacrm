@@ -2020,3 +2020,20 @@ Execução aprovada pela gestão em 22/12/2026 (`01:44 WAT`) seguindo estritamen
 #### 4. Integridade operacional confirmada
 
 - **P3 continua DESACTIVADO**; `0/8` automações activas no CRM; `4` fluxos P1 em `draft` e `2` arquivados; `mbanji.ao` permanece como emissor único Meta; ProxyPay produção `11367` inalterado (`g_proxypay_sandbox` desligado); **1** única mensagem enviada, exclusivamente para o WhatsApp comercial `504`; **0** mensagens a clientes ou parceiros.
+
+
+### 5.34 Melhoria de apresentação do template `UTILITY` (`kiesse_commercial_handoff_alert_v2`), activação auditada e validação visual (22/12/2026)
+
+Na sequência da revisão visual solicitada pela gestão em 22/12/2026 (regra permanente **CONFIGURAÇÃO PRIMEIRO**: **100% configurado no painel e na Meta, 0 código novo**):
+
+1. **Validação visual do template v1 e pedido de melhoria de apresentação:**
+   - Após envio controlado do template `kiesse_commercial_handoff_alert` (`pt_PT`) ao `<parceiro piloto autorizado>` às `02:04:45 WAT` (`delivered` às `02:05:17 WAT`), a gestão confirmou a recepção e pediu uma apresentação mais limpa e estruturada.
+2. **Submissão e aprovação do template v2 na Meta (`WABA 878659905214238`, Graph API `v26.0`):**
+   - Submetido `kiesse_commercial_handoff_alert_v2` (`id = 1862374664801338`, `category = UTILITY`, `language = pt_PT`), mantendo estritamente os mesmos 5 parâmetros minimizados (`{{1}}` a `{{5}}`), com cabeçalho `Atendimento Mbanji`, rótulos em negrito separados por linhas em branco (`*Canal:*`, `*Motivo:*`, `*Contexto:*`, `*Última questão:*`, `*Aceder ao painel:*`), frase final orientadora e rodapé `Mbanji • Acompanhamento Comercial`.
+   - Aprovado pela Meta (`status = APPROVED`, `rejected_reason = NONE`) às `02:23 WAT` de 22/12/2026.
+3. **Activação por configuração (auditada) e validação visual pela gestão:**
+   - Actualizado via `KiesseSettingsManager` o parâmetro `kiesse_commercial_handoff_template_name`: `kiesse_commercial_handoff_alert` → `kiesse_commercial_handoff_alert_v2`, mantendo `kiesse_commercial_handoff_template_lang = pt_PT` e o destino oficial no WhatsApp comercial `504` inalterados.
+   - Enviado 1 teste controlado da v2 ao `<parceiro piloto autorizado>` às `02:23:49 WAT` (webhook `whatsapp_webhook_events` `id = 3589`, `status = sent`, sem erros).
+   - **Confirmação visual da gestão:** recebida às `07:14 WAT` de 22/12/2026.
+4. **Integridade operacional confirmada:**
+   - **P3 continua DESACTIVADO**; `0/8` automações activas no CRM; `4` fluxos P1 em `draft` e `2` arquivados; `mbanji.ao` permanece emissor único Meta; ProxyPay produção `11367` intacto (`g_proxypay_sandbox` desligado); rotina temporária de vigia da aprovação Meta removida após conclusão.
