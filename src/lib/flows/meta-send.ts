@@ -32,12 +32,16 @@ const t = getT('LibErrors')
 export async function loadAccountMetaCredentials(
   db: ReturnType<typeof supabaseAdmin>,
   accountId: string,
+  phoneNumberId?: string,
 ): Promise<{ phoneNumberId: string; accessToken: string }> {
-  const { data: config, error: configErr } = await db
+  let query = db
     .from('whatsapp_config')
     .select('phone_number_id, access_token')
     .eq('account_id', accountId)
-    .single()
+  if (phoneNumberId) {
+    query = query.eq('phone_number_id', phoneNumberId)
+  }
+  const { data: config, error: configErr } = await query.single()
   if (configErr || !config) {
     throw new Error(t('send.notConfigured'))
   }
@@ -51,6 +55,7 @@ interface EngineSendTargetArgs {
   accountId: string
   conversationId: string
   contactId: string
+  phoneNumberId?: string
 }
 
 /** Resolve recipient → load credentials → send with phone variants → persist. */
@@ -69,7 +74,7 @@ async function engineSendBase(
 
   const recipient = await resolveEngineRecipient(db, args)
 
-  const creds = await loadAccountMetaCredentials(db, args.accountId)
+  const creds = await loadAccountMetaCredentials(db, args.accountId, args.phoneNumberId)
 
   const waMessageId = await sendWithPhoneVariants(
     db,
@@ -105,6 +110,8 @@ interface SendTextEngineArgs {
    *  badges it as an AI reply. Only the auto-reply bot sets this;
    *  deterministic Flow/automation sends leave it false. */
   aiGenerated?: boolean
+  /** Optional channel phone_number_id for multi-number workspaces. */
+  phoneNumberId?: string
 }
 
 /**

@@ -214,3 +214,38 @@ describe('callKiesseBrain', () => {
     expect(JSON.parse(init.body as string).history).toHaveLength(40)
   })
 })
+
+describe('callKiesseBrain phone_number_id forwarding', () => {
+  it('forwards phone_number_id in the signed JSON body when provided', async () => {
+    let capturedBody = ''
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      capturedBody = String(init?.body ?? '')
+      return new Response(
+        JSON.stringify({
+          replies: [{ type: 'text', text: 'Olá parceiro!' }],
+          handoff: { requested: false, reason: '', summary: '' },
+          degraded: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    const res = await callKiesseBrain({
+      config: {
+        url: 'https://mbanji.ao/api/kiesse/crm/reply',
+        secret: 's'.repeat(64),
+        phoneNumberIds: new Set(['1421467607726047']),
+        timeoutMs: 5000,
+        maxReplies: 20,
+      },
+      phone: '+244 946 229 416',
+      wamid: 'wamid.partner.050.test',
+      text: 'PAINEL',
+      phoneNumberId: '1421467607726047',
+      history: [{ role: 'user', text: 'PAINEL' }],
+      fetchImpl: fakeFetch,
+      now: () => 1_766_390_400_000,
+    })
+    expect(res.replies).toEqual(['Olá parceiro!'])
+    expect(JSON.parse(capturedBody).phone_number_id).toBe('1421467607726047')
+  })
+})
