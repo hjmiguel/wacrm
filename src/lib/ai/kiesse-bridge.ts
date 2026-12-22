@@ -52,7 +52,16 @@ export type KiesseOutboundReply =
       button: string
       section: string
       items: KiesseInteractiveItem[]
+      /** Multi-section list prepared by mbanji.ao (Partners menu: 4 sections). */
+      sections?: KiesseListSection[]
+      header?: string
+      footer?: string
     }
+
+export interface KiesseListSection {
+  title: string
+  rows: KiesseInteractiveItem[]
+}
 
 export interface KiesseBrainResult {
   replies: string[]
@@ -214,13 +223,55 @@ function parseInteractiveReply(
   }
   if (items.length === 0) return null
   if (type === 'buttons') return { type, text: bodyText.slice(0, 1024), items }
-  return {
+  const list: Extract<KiesseOutboundReply, { type: 'list' }> = {
     type,
     text: bodyText.slice(0, 1024),
     button: (asString(r.button).trim() || 'Escolher acção').slice(0, 20),
     section: (asString(r.section).trim() || 'Opções').slice(0, 24),
     items,
   }
+  // Keep the sections, header and footer prepared by mbanji.ao instead of
+  // collapsing everything into a single section. Meta limits: 10 sections,
+  // 10 rows in total, section title 24, header/footer 60 characters.
+  const sections = parseListSections(r.sections)
+  if (sections) list.sections = sections
+  const header = asString(r.header).trim()
+  const footer = asString(r.footer).trim()
+  if (header) list.header = header.slice(0, 60)
+  if (footer) list.footer = footer.slice(0, 60)
+  return list
+}
+
+function parseListSections(raw: unknown): KiesseListSection[] | null {
+  if (!Array.isArray(raw)) return null
+  const sections: KiesseListSection[] = []
+  const seen = new Set<string>()
+  let total = 0
+  for (const sec of raw.slice(0, 10)) {
+    if (!sec || typeof sec !== 'object') continue
+    const so = sec as Record<string, unknown>
+    const rowsRaw = Array.isArray(so.rows) ? so.rows : Array.isArray(so.items) ? so.items : []
+    const rows: KiesseInteractiveItem[] = []
+    for (const rr of rowsRaw) {
+      if (total >= 10) break
+      if (!rr || typeof rr !== 'object') continue
+      const ro = rr as Record<string, unknown>
+      const id = asString(ro.id).trim()
+      const title = asString(ro.title).trim()
+      if (!id || !title || id.length > 200 || seen.has(id)) continue
+      seen.add(id)
+      const row: KiesseInteractiveItem = { id, title: title.slice(0, 24) }
+      const description = asString(ro.description).trim()
+      if (description) row.description = description.slice(0, 72)
+      rows.push(row)
+      total++
+    }
+    if (rows.length > 0) {
+      sections.push({ title: (asString(so.title).trim() || 'Opções').slice(0, 24), rows })
+    }
+    if (total >= 10) break
+  }
+  return sections.length > 0 ? sections : null
 }
 
 export interface CallKiesseArgs {

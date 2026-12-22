@@ -486,20 +486,27 @@ async function dispatchViaKiesse(
           buttons: reply.items.map((i) => ({ id: i.id, title: i.title })),
         })
       } else if (reply.type === 'list') {
+        const toRow = (i: { id: string; title: string; description?: string }) => ({
+          id: i.id,
+          title: i.title,
+          ...(i.description ? { description: i.description } : {}),
+        })
+        // Prefer the multi-section list from mbanji.ao (Partners menu keeps its
+        // 4 sections, header and footer); fall back to the single section.
+        const sections =
+          reply.sections && reply.sections.length > 0
+            ? reply.sections.map((sec) => ({
+                title: sec.title,
+                rows: sec.rows.map(toRow),
+              }))
+            : [{ title: reply.section, rows: reply.items.map(toRow) }]
         await engineSendInteractiveList({
           ...target,
           bodyText: reply.text,
           buttonLabel: reply.button,
-          sections: [
-            {
-              title: reply.section,
-              rows: reply.items.map((i) => ({
-                id: i.id,
-                title: i.title,
-                ...(i.description ? { description: i.description } : {}),
-              })),
-            },
-          ],
+          sections,
+          ...(reply.header ? { headerText: reply.header } : {}),
+          ...(reply.footer ? { footerText: reply.footer } : {}),
         })
       } else {
         await engineSendText({
