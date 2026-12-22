@@ -4756,3 +4756,32 @@ O operador confirmou que o teste no telemóvel do `<parceiro piloto autorizado>`
 4. **Não exercitado nesta troca:** pedido de dados bancários e pedido de atendimento humano. Esses dois pontos do roteiro de validação continuam por confirmar no telemóvel do piloto.
 5. **Âmbito:** o filtro do **050** permanece restrito ao `<parceiro piloto autorizado>`. Não houve expansão a outros parceiros, nem alteração do **501**, nem rollback.
 
+
+### 5.51 Melhorias aprovadas da auditoria de mensagens: encaminhamento comercial honesto, seguimento de venda menos insistente e menu de Parceiros em 4 secções no CRM (22/12/2026)
+
+A gestão aprovou os pontos 1, 2 e 4 da proposta da nova auditoria de mensagens (22/12/2026, fim da tarde WAT). Nenhuma mensagem foi enviada a clientes ou parceiros, nenhum template foi submetido à Meta e nada foi publicado no CRM.
+
+1. **Configuração Primeiro — inventário:**
+   - Encaminhamento comercial: já existem no painel os interruptores por canal (`kiesse_commercial_handoff_enabled_clientes_501`, `kiesse_commercial_handoff_enabled_parceiros_050`), o destino comercial e a lista piloto do encaminhamento. Alargar a lista piloto ou activar o aviso para todos aumentaria o envio automático de WhatsApp, pelo que **não foi feito** e fica para decisão da gestão.
+   - Seguimento proactivo de venda: o painel «Seguimento Proactivo de Venda» já tem prazos, máximo de lembretes, fases e textos. Os prazos resolvem-se por configuração; evitar a repetição entre ciclos e ter texto próprio por fase não era possível só com os parâmetros existentes.
+   - Menu de Parceiros: cabeçalho e rodapé já são configuráveis (`kiesse_partner_menu_header`, `kiesse_partner_menu_footer`). A `mbanji.ao` já devolve as 4 secções; a perda acontece no CRM.
+
+2. **Configurado (aplicado):**
+   - `kiesse_sales_followup_first_delay_minutes`: valor efectivo anterior `5` (omissão; o parâmetro não estava gravado) → novo `30`. Gravado às 18:52 WAT pela via validada e auditada (`kiesse_setting_audit_logs` id 56). Backup prévio dos parâmetros de seguimento no servidor. O seguimento continua activo (`enabled=1`, `pilot_only=0`); 2.º contacto 24 h e máximo de 2 lembretes inalterados. Reversível no painel.
+
+3. **Preparado e testado, pendente de publicação na `mbanji.ao` (código):**
+   - **Ponto 1 — encaminhamento comercial:** quando o aviso à equipa não é enviado (fora da lista piloto, aviso desligado, falha, janela Meta fechada, destino inválido), a mensagem ao cliente deixa de dizer «A sua conversa foi encaminhada para a nossa equipa comercial» e passa a dizer que o pedido foi registado para acompanhamento, indicando o WhatsApp comercial configurado. Se o aviso WhatsApp não saiu mas o alerta por email ao administrador foi enviado, mantém-se a mensagem de encaminhamento. O caso continua registado em `kiesse_commercial_handoff_notifications` e a conversa continua em atendimento humano; não é enviado nenhum WhatsApp adicional. Novos parâmetros no painel, com validação, permissões administrativas e auditoria: `kiesse_commercial_handoff_honest_notice_enabled` (omissão ligado; desligar repõe o texto anterior) e `kiesse_commercial_handoff_unnotified_customer_text` (até 600 caracteres, só `{whatsapp_comercial}`).
+   - **Ponto 2 — seguimento menos insistente:** novos limites por conversa, independentes do ciclo: `kiesse_sales_followup_repeat_cooldown_minutes` (0–1440, omissão 240) e `kiesse_sales_followup_max_per_conversation_24h` (0–10, omissão 2). Textos próprios do 1.º contacto por fase: `kiesse_sales_followup_text_first_opcoes_cotacao`, `..._resumo_confirmacao`, `..._qualificacao` (até 900 caracteres, só `{destino}`). Classificação da fase: se a última mensagem da Kiesse faz perguntas e não apresentou lista, cotação, alternativas ou sugestões, a conversa passa a ser tratada como qualificação (antes, «opções» ou «Kz» bastavam para a classificar como opções/cotação). Todos os parâmetros ficam no painel da `mbanji.ao` e na lista aceite pela ponte do CRM.
+   - Ficheiros: `KiesseSettingsManager.php`, `KiesseCommercialHandoffService.php`, `AgentTools.php`, `KiesseSalesFollowupService.php`, `SettingClass.php`, `whatsapp.blade.php`. `php -l` sem erros; Blade compilado sem erros. Os ficheiros em produção não foram alterados.
+   - Testes isolados (classes alteradas carregadas de uma cópia temporária, transacção revertida, emissor falso): 33 verificações aprovadas, 0 falhas. Reprodução do caso das 13:56: sem os limites novos o seguimento repetido era elegível; com eles fica bloqueado por `seguimento_recente_intervalo_minimo`; só com o prazo de 30 minutos também ainda não seria elegível. A conversa antes classificada como opções/cotação, em que a Kiesse só tinha feito perguntas, passa a qualificação; a conversa com alternativas apresentadas continua em opções/cotação. Pedido fora da lista piloto: aviso suprimido, emissor não chamado, mensagem ao cliente sem «foi encaminhada». Após reversão: 0 registos de teste, 0 parâmetros novos gravados.
+
+4. **Preparado e testado, pendente de publicação no CRM (código):**
+   - **Ponto 4 — menu de Parceiros:** `src/lib/ai/kiesse-bridge.ts` passa a conservar `sections`, `header` e `footer` das listas devolvidas pela `mbanji.ao` (limites Meta: 10 secções, 10 linhas no total, ids únicos); `src/lib/ai/auto-reply.ts` envia essas secções, cabeçalho e rodapé, mantendo a secção única como recurso quando não há secções. `kiesse_partner_cta_buttons_enabled` continua `0`.
+   - Testes: 4 testes novos (as 4 secções com «Pedidos pendentes» no topo, cabeçalho e rodapé; recurso à secção única; limite de 10 linhas e ids duplicados; fora do canal Parceiros). No código publicado, 2 desses testes falham; com a alteração, 143/143 testes de `src/lib/ai` passam e `tsc --noEmit` termina sem erros.
+
+5. **Pendências para decisão da gestão:**
+   - Publicação na `mbanji.ao` dos pontos 1 e 2 e publicação no CRM do ponto 4 (cada uma com backup prévio `.bak-…`).
+   - Alternativa ao ponto 1: alargar a lista piloto do encaminhamento ou activar o aviso comercial para todos os clientes. Não aplicada, porque aumenta o envio automático de WhatsApp.
+   - A conversa de cliente encaminhada às 15:43 WAT continua em atendimento humano sem resposta. Não foi contactada.
+
+6. **Invariantes:** 0 mensagens WhatsApp ou emails enviados; lista piloto do encaminhamento inalterada; nenhum template criado ou submetido à Meta; `501`, app Meta e callback não alterados; `g_proxypay_sandbox` intacto; botões de ligação do parceiro continuam desligados; nenhum backup apagado.
