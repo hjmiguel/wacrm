@@ -209,6 +209,8 @@ interface SendInteractiveButtonsEngineArgs {
   buttons: InteractiveButton[]
   headerText?: string
   footerText?: string
+  /** Optional channel phone_number_id for multi-number workspaces. */
+  phoneNumberId?: string
 }
 
 interface SendInteractiveListEngineArgs {
@@ -221,6 +223,8 @@ interface SendInteractiveListEngineArgs {
   sections: InteractiveListSection[]
   headerText?: string
   footerText?: string
+  /** Optional channel phone_number_id for multi-number workspaces. */
+  phoneNumberId?: string
 }
 
 /**
