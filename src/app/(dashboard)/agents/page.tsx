@@ -6,6 +6,7 @@ import { Bot, Sparkles, Settings2, BarChart3 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiPlayground } from '@/components/agents/ai-playground';
 import { KiesseClientBookingPanel } from '@/components/agents/kiesse-client-booking-panel';
+import { KiesseSalesFollowupPanel } from '@/components/agents/kiesse-sales-followup-panel';
 import { KiesseOperationsPanel } from '@/components/agents/kiesse-operations-panel';
 import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
@@ -332,6 +333,7 @@ export default function AgentsPage() {
                       onChange={(e) => setDrafts((old) => ({ ...old, [agent.profile_key]: e.target.value }))} />
                     {agent.profile_key === 'parceiros' && canViewUsage && <PartnerConnectionTest key={accountId ?? 'no-account'} />}
                     {agent.profile_key === 'clientes' && canViewUsage && <KiesseClientBookingPanel key={accountId ?? 'no-account'} />}
+                    {agent.profile_key === 'clientes' && canViewUsage && <KiesseSalesFollowupPanel key={`sf-${accountId ?? 'no-account'}`} />}
                     <div className="flex flex-wrap gap-2">
                       <Button type="button" disabled={!canViewUsage || savingProfile !== null || !drafts[agent.profile_key]?.trim() || drafts[agent.profile_key]?.trim() === agent.instructions}
                         onClick={() => void saveProfile(agent)}>{savingProfile === agent.profile_key ? 'A guardar…' : `Guardar ${agent.display_name}`}</Button>
