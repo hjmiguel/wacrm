@@ -89,7 +89,7 @@ export async function evaluateInboundPilotGate(
 
     if (error) {
       // If the table has not been migrated yet (42P01 / PGRST205), stay inert
-      // so existing deployments without migration 083 are never disrupted.
+      // so existing deployments without migration 084 are never disrupted.
       const code = (error as { code?: string }).code ?? ''
       if (code === '42P01' || code === 'PGRST205') {
         return { allowed: true, reason: 'gate_disabled', mode: 'disabled' }
