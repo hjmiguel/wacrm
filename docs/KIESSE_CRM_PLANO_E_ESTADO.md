@@ -1989,3 +1989,34 @@ Execução aprovada pela gestão em 22/12/2026 (`01:29 WAT`) seguindo estritamen
 #### 4. Integridade operacional confirmada
 
 - **P3 continua DESACTIVADO**; `0/8` automações activas no CRM; `4` fluxos P1 em `draft` e `2` arquivados; `mbanji.ao` permanece como emissor único Meta; `g_proxypay_sandbox` desligado (produção `11367` inalterada); **0** mensagens WhatsApp enviadas a clientes ou parceiros.
+
+
+### 5.33 Activação do template `UTILITY` `kiesse_commercial_handoff_alert` e teste controlado fora da janela de 24h no WhatsApp comercial `504` (22/12/2026)
+
+Execução aprovada pela gestão em 22/12/2026 (`01:44 WAT`) seguindo estritamente a regra permanente **CONFIGURAÇÃO PRIMEIRO**: **100% configurado, 0 código novo**.
+
+#### 1. Backup e configuração aplicada (auditada)
+
+- **Backup prévio** das 8 linhas `core_settings` `kiesse_commercial_handoff_*` guardado em `/workspace/mbanji-backups/mbanji-handoff-template-pre-20261222.json` (backups anteriores preservados).
+- **Configuração via `KiesseSettingsManager::updateSettingWithAudit`** (mesmo validador do painel `Admin → Settings → Whatsapp Settings`):
+  - `kiesse_commercial_handoff_template_name`: `""` → `"kiesse_commercial_handoff_alert"` — auditoria `kiesse_setting_audit_logs` `id = 47` (`2026-12-22 01:48:10 WAT`).
+  - `kiesse_commercial_handoff_template_lang`: já `pt_PT` (inalterado; sem nova linha de auditoria por não haver alteração).
+- **Destino e piloto inalterados:** `kiesse_commercial_handoff_target` e os destinos por canal (`..._clientes_501`, `..._parceiros_050`) continuam no WhatsApp comercial `504`; `kiesse_commercial_handoff_pilot_allowlist` mantém as `2` entradas do piloto autorizado (envio geral **não** aberto); `enabled_clientes_501 = 1`, `enabled_parceiros_050 = 1`.
+
+#### 2. Janela de 24h do `504` expirada
+
+- Última mensagem recebida do comercial `504` (webhook `message` + sessão `whatsapp_sessions`): `2026-12-20 16:01 WAT`.
+- `KiesseCommercialHandoffService::hasOpen24hWindow(504)` = `false` às `01:48 WAT` de 22/12 → um envio em texto livre seria bloqueado (`meta_window_closed`); com o template configurado, o serviço usa obrigatoriamente `sendTemplate` (`UTILITY`, `pt_PT`).
+
+#### 3. Disparo único controlado + idempotência
+
+- Caminho real de produção: `KiesseCommercialHandoffService::escalate()` (canal `clientes`, origem = número do piloto autorizado da allowlist), `operation_id = pilot-handoff-template-test-20261222-01`, `test_mode = true`.
+- Variáveis do template (resumo minimizado, sem histórico, credenciais, PII ou dados de pagamento): `{{1}}` = `Clientes 501` (rótulo de canal gerado pelo serviço), `{{2}}` = `Validação controlada do template UTILITY fora da janela de 24h`, `{{3}}` = `Teste técnico autorizado pela gestão (sem reserva real)`, `{{4}}` = `Confirmação visual de recepção no WhatsApp comercial 504`, `{{5}}` = ligação autenticada do inbox CRM da conversa de origem.
+- **Resultado:** `status = sent`, `notified = true`, `wamid.HBgMMjQ0OTc2MDk4NTA0FQIAERgSQkEyRjVDRTI2NTFGNzUzNjUxAA==`, registo `kiesse_commercial_handoff_notifications` `id = 47` às `01:48:28 WAT`; webhook de estado Meta `sent` às `01:48:29 WAT`, sem erro. Até `01:49:54 WAT` ainda sem webhook `delivered`/`read` (entregas anteriores ao `504` chegaram minutos a horas depois).
+- **Idempotência:** 2.ª chamada com o mesmo `operation_id` → `status = duplicate`, `notified = false`; `1` única linha para o `operation_id` e `1` único evento de estado desde `01:48 WAT`.
+- **Efeito lateral reposto:** `escalate()` pausa o canal de origem; o canal `clientes` do piloto de origem (antes não pausado) ficou pausado e foi reposto ao estado anterior via `manual_resume` às `01:49:30 WAT`.
+- Pendente: confirmação visual de recepção no WhatsApp comercial `504` pela gestão.
+
+#### 4. Integridade operacional confirmada
+
+- **P3 continua DESACTIVADO**; `0/8` automações activas no CRM; `4` fluxos P1 em `draft` e `2` arquivados; `mbanji.ao` permanece como emissor único Meta; ProxyPay produção `11367` inalterado (`g_proxypay_sandbox` desligado); **1** única mensagem enviada, exclusivamente para o WhatsApp comercial `504`; **0** mensagens a clientes ou parceiros.
