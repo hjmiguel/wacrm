@@ -2202,3 +2202,35 @@ Desenvolvimentos autorizados pela gestão para fechar os blockers identificados 
 
 3. **Invariantes finais confirmados (cutover continua em HOLD):**
    - `whatsapp_config = 0` no workspace Mbanji; `ai_configs.is_active = false`; 4 fluxos P1 `draft`; `8/8` automações internas ON; `kiesse_crm_brain_partner_050_enabled = 0` (omissão OFF); `501` e `050` 100% operacionais na `mbanji.ao`; `g_proxypay_sandbox = ""` (OFF) e `g_proxypay_entity_id = "11367"`; **0** mensagens WhatsApp e **0** emails enviados.
+
+### 5.40 Preparação de publicação pré-cutover Fase 2: migração do filtro piloto, deploy do CRM e parâmetros 050 (22/12/2026)
+
+Preparação de publicação autorizada pela gestão em 22/12/2026, **sem cutover**. Regra **CONFIGURAÇÃO PRIMEIRO** aplicada: parâmetros existentes reutilizados; os novos parâmetros (filtro piloto no CRM e `kiesse_crm_brain_partner_050_enabled`) já tinham sido desenvolvidos na secção 5.39 por não existir equivalente.
+
+1. **Backups prévios (fora do repositório, sem segredos):**
+   - `/workspace/mbanji-backups/crm-pre-prep-540-20261222.json` (estado `whatsapp_config`, `ai_configs`, fluxos, automações, `kiesse_partner_identities`, definição anterior de `redeem_invitation`; tabelas do filtro ainda inexistentes).
+   - `/workspace/mbanji-backups/mbanji-pre-prep-540-20261222.json` (49 definições `kiesse_*` + ProxyPay, segredos redigidos).
+   - `crm.mbanji.ao`: `hbuilds/config/.env.bak-20261222-prep540` (cópia do ficheiro de ambiente antes da alteração). Backups anteriores preservados.
+
+2. **Migração do filtro piloto no Supabase `wacrm`:**
+   - A primeira aplicação falhou com erro de sintaxe: o corpo de `redeem_invitation` no ficheiro tinha sido gravado com delimitadores `$` incompletos (em vez de `$$$` → `$$`). A transacção foi revertida integralmente (tabelas não criadas, função inalterada). Corrigido na branch (commit `98d982c`), validado em dry-run com `ROLLBACK`.
+   - **Renumeração:** a migração `083_kiesse_inbound_pilot_gates.sql` foi renumerada para **`084_kiesse_inbound_pilot_gates.sql`**, porque o número `083` já é usado por `083_kiesse_partner_directory.sql` na PR #18 (rascunho, tabelas diferentes).
+   - Aplicada com sucesso: `kiesse_inbound_pilot_gates` e `kiesse_inbound_pilot_gate_audit` criadas, RLS activo, `authenticated` apenas `SELECT`; `enabled` nasce `false`, `require_verified_partner` `true`, `pilot_allowlist` `{}`; `0` linhas iniciais. `redeem_invitation` passa a incluir `kiesse_channel_handoffs`, `kiesse_partner_identities` e as duas tabelas novas (guarda apenas mais restritiva).
+
+3. **Publicação no CRM (`main` de `hjmiguel/wacrm`):**
+   - Antes da publicação: `npx tsc --noEmit` 0 erros; `npx vitest run` **196/196 ficheiros, 2 138/2 138 testes PASS**. Revisão do diff: sem linha de gate (ou com `enabled = false`) o resultado é `allowed / gate_disabled`; a resolução por `phone_number_id` só filtra quando o webhook fornece o `phone_number_id` (sempre fornecido) e cada conta tem no máximo uma linha por número.
+   - A criação de PR pela ferramenta abriu um formulário interactivo que não foi submetido; como `main` era ancestral directo da branch, o conteúdo exacto da branch (`e6a6c61`) foi publicado em `main` por commit `a9b60a7` (árvore idêntica à da branch, `git diff` = 0).
+   - Deploy automático Hostinger concluído (`Deployment completed`, versão `01a29ce1`, processo reiniciado às `09:33:56 WAT`). Verificação: `/api/health` `HTTP 200` `{"status":"ok"}`; `/api/kiesse/pilot-gates` passou de `404` para `401` (rota nova presente, exige autenticação); webhook CRM `GET` com token inválido `403`, `POST` sem assinatura `401`; código do filtro presente no build.
+
+4. **Filtro do `050` configurado:** linha para o workspace Mbanji, `phone_number_id = 1421467607726047`, `channel_label = Parceiros 050`, **`enabled = true`**, `require_verified_partner = true`, `pilot_allowlist` apenas com o `<parceiro piloto autorizado>` (1 número). Auditoria registada em `kiesse_inbound_pilot_gate_audit` (1 linha). `enabled = true` não afecta tráfego actual: o CRM não recebe eventos do `050` (`whatsapp_config` do workspace Mbanji = 0 linhas; webhook Meta do `050` continua `https://mbanji.ao/webhooks/whatsapp`), e o único número hoje ligado ao CRM (conta de teste independente) não tem linha de filtro.
+
+5. **Parâmetros na `mbanji.ao` e no CRM:**
+   - `kiesse_crm_brain_partner_050_enabled`: `""` → `"1"` via `KiesseSettingsManager::updateSettingWithAudit` (auditoria `kiesse_setting_audit_logs` id `50`, `09:33:16 WAT`).
+   - `KIESSE_BRAIN_PHONE_NUMBER_IDS` no `crm.mbanji.ao`: acrescentado `1421467607726047` (passa a conter o número de teste existente + `050`; o `501` não está e não foi incluído). **Pendente:** o ficheiro `hbuilds/config/.env` foi actualizado, mas o processo Node usa as variáveis do painel Hostinger (confirmado: só esta chave difere entre processo e ficheiro). A API do painel só permite substituir o conjunto completo de variáveis, o que exigiria reenviar todos os segredos; não foi feito. Reinício do processo pedido, mas o valor em execução continua o anterior. Impacto actual: nenhum (o CRM não recebe o `050`). Tem de ficar resolvido antes do cutover.
+
+6. **Dry-run (0 envios):**
+   - Filtro (simulação SQL da mesma regra de `evaluateInboundPilotGate` sobre a linha real + testes Vitest da secção 5.39): `050` piloto → permitido; `050` piloto em formato 9 dígitos → permitido; `050` parceiro não verificado sintético → `blocked_not_in_pilot_allowlist`; `050` terceiro sintético → bloqueado; `501` e conta de teste → `allowed (gate_disabled)`. `kiesse_partner_identities` activas = 1.
+   - `mbanji.ao` `CrmBrainController` (flag real `1`, `Http::fake`, transacção revertida): `050` piloto `MENU` → `HTTP 200`, `channel = parceiros`, **mas `replies = 0`**; `050` piloto `DADOS BANCARIOS` → `HTTP 200`, web-only `mbanji.ao/login`; `050` não verificado → `HTTP 403 partner_pilot_blocked`; `501` e pedido sem `phone_number_id` → `AgentService::replyForCrm()` inalterado. `outbound_http_attempts = 0`.
+   - **Nova lacuna detectada:** `KiessePartnerAgentService::handle()` devolve o `MENU` como mensagem `type = "list"` (lista interactiva), e `CrmBrainController::replyForPartner050()` só converte `text`, `buttons` e `interactive`; as listas são descartadas e o CRM ficaria sem resposta. Também falta confirmar que botões/listas chegam ao parceiro como interactivos (o CRM só recebe texto) e o `interactive_id` dos toques. Correcção necessária antes do cutover.
+
+7. **Invariantes finais (cutover continua em HOLD):** `whatsapp_config` do workspace Mbanji = `0`; `ai_configs` OFF; fluxos 4 P1 `draft` / 2 `archived`; 8/8 automações internas ON; webhook Meta do `050` e do `501` = `https://mbanji.ao/webhooks/whatsapp` (sem override); `KIESSE_PARTNER_PILOT_ENABLED = true` (emissor nativo `050` activo); fila `050` `inbox 109 done`, `outbox 110 sent`; ProxyPay `g_proxypay_sandbox = ""`, entidade `11367`; **0** mensagens WhatsApp e **0** emails enviados.
