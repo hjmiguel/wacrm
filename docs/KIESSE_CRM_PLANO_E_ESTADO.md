@@ -1947,3 +1947,45 @@ Correcção das anomalias identificadas em A1/A3, submissão do template `UTILIT
   1. Código `bc-cms`: `git revert 6df94f3` (ou restaurar os 4 ficheiros `.bak-20261221-a5-a8` e remover `KiessePartnerLegacyBridgeService.php`).
   2. Configuração `core_settings`: restaurar `kiesse_instagram_handoff_template` a partir de `/workspace/mbanji-backups/mbanji-core-settings-a5-a8-pre-20261221.json` e remover/manter `kiesse_partner_legacy_050_pilot_enabled = "0"`.
   3. Template Meta `1920967272223423`: não referenciado em `core_settings` (`kiesse_commercial_handoff_template_name = ""`), impacto zero se não usado; eliminável no WhatsApp Manager se desejado.
+
+### 5.32 Sincronização incremental de parceiros verificados (`mbanji.ao → CRM`), regra «dados bancários só na Mbanji web», conferência ProxyPay sandbox e estado do template Meta `504` (22/12/2026)
+
+Execução aprovada pela gestão em 22/12/2026 (`01:29 WAT`) seguindo estritamente a regra permanente **CONFIGURAÇÃO PRIMEIRO**, preservando produção intacta, P3 desligado e zero mensagens reais enviadas a clientes ou parceiros.
+
+#### 1. Aplicação da regra CONFIGURAÇÃO PRIMEIRO (Configurado vs. Desenvolvido)
+
+- **Configurado na aplicação (sem código novo):**
+  - **CRM (Supabase — backup prévio em `/workspace/mbanji-backups/crm-banking-config-backup-20261222.json`):**
+    - `public.kiesse_agent_profiles` (`profile_key = 'parceiros'`): instruções actualizadas para fixar que dados bancários (IBAN, banco, conta de recebimento) **nunca** são recolhidos, consultados ou alterados via WhatsApp — encaminhando sempre para a Mbanji web (`https://mbanji.ao/login`).
+    - `public.flow_nodes` do fluxo em rascunho *Kiesse Parceiros — Boas-vindas e Autenticação* (`7eb1b726-ca92-4a04-974c-be58b99d106f` e `8039d4a3-032d-407f-bba2-14bb8a4296aa`): notas e opções alinhadas com a regra «dados bancários exclusivamente na Mbanji web» (fluxo mantido em `draft`).
+  - **`mbanji.ao` (`Admin → Settings → Whatsapp Settings`, validado e auditado em `kiesse_setting_audit_logs`):**
+    - `kiesse_partner_identity_sync_enabled = 1` activado após aprovação da gestão, com auditoria gravada.
+- **Desenvolvido por lacuna real (com justificação — `mbanji.ao`, commit local `5bee4fc`, backups `.bak-20261222` preservados):**
+  1. **Sincronização incremental event-driven (`mbanji.ao → CRM`):** a `mbanji.ao` ainda não possuía serviço nem parâmetro de painel para emitir sincronizações incrementais para o endpoint HMAC existente `POST https://crm.mbanji.ao/api/kiesse/partner-identity/sync` (A4). Criado `KiessePartnerIdentitySyncService` (reutilizando `KiesseMessageMirror::signature` HMAC-SHA256, idempotente), exposto o parâmetro editável `kiesse_partner_identity_sync_enabled` em `KiesseSettingsManager`, `SettingClass.php` (permissão `setting_update`) e `whatsapp.blade.php`, e ligados os hooks em `KiessePartnerIdentityService` (`recordVerifiedPhone`, `revokeUserVerifications`) e `ModuleProvider` (`User::saved`, `User::deleted`).
+  2. **Regra permanente «dados bancários exclusivamente na Mbanji web» (`mbanji.ao`):** `KiessePartnerTools::bankAndPayouts` anteriormente pedia step-up e lia `bc_payouts`, e `KiessePartnerAgentService` não interceptava pedidos bancários/IBAN antes do LLM. Adicionado interceptor determinístico `isBankingWebOnlyMessage` em `KiessePartnerAgentService` (encaminha directamente para `https://mbanji.ao/login` e nunca guarda nem ecoa IBAN no histórico), actualizada `consultar_dados_bancarios_parceiro` para devolver estritamente `web_only = true` + `https://mbanji.ao/login`, e alinhado o texto do painel em `whatsapp.blade.php`.
+
+#### 2. Sincronização incremental de parceiros verificados — Guardas, contagens e testes
+
+- **Contagem real validada (sem backfill dos não verificados):**
+  - **1 parceiro elegível** (`<parceiro piloto autorizado>`, `mbanji_user_id = 7`, conta `publish`, role `vendor`, telefone formalmente verificado em `kiesse_partner_verified_phones`) sincronizado e confirmado no CRM (`public.kiesse_partner_identities`: `1` linha `active`, `synced_at = 2026-12-22 00:40:16 UTC` / `01:40 WAT`).
+  - **22 parceiros `publish` sem verificação formal** em `kiesse_partner_verified_phones` permanecem **100% bloqueados** (`eligible = false`, `sync = false`, `reason = not_formally_verified`, `payload = null`).
+- **Suite automatizada na `mbanji.ao` (19/19 asserções PASS; mutações sintéticas em transacção revertida; 0 mensagens WhatsApp reais):**
+  - Activação auditada do parâmetro `kiesse_partner_identity_sync_enabled` (**PASS**);
+  - Avaliação e sincronização live idempotente 2× consecutivas para `POST https://crm.mbanji.ao/api/kiesse/partner-identity/sync` (`HTTP 200` em ambas, mantendo 1 única linha no CRM) (**PASS**);
+  - Bloqueio de todos os 22 parceiros sem verificação formal (**PASS**);
+  - Bloqueio e emissão de `revoked` em: conflito/duplicação de telefone (`duplicate_phone_conflict`), conta com role `administrator` (`admin_role_blocked`), conta suspensa/inactiva (`account_inactive`), alteração de telefone (`phone_changed`) e revogação formal (`revoked_at` preenchido) (**PASS**);
+  - Flag `kiesse_partner_identity_sync_enabled = 0` salta sincronização (`sync_disabled`) (**PASS**);
+  - Regra bancária web-only: detecção de `DADOS BANCÁRIOS`, pedido de alteração de IBAN e IBAN bruto (sem falsos positivos em `MENU`/`PAINEL`/reservas), resposta determinística com `https://mbanji.ao/login` sem ecoar IBAN, e ferramenta `consultar_dados_bancarios_parceiro` devolvendo `web_only = true` (**PASS**).
+
+#### 3. Conferência ProxyPay sandbox + Template Meta `504` (read-only)
+
+- **ProxyPay (`mbanji.ao`, `core_settings` + `ProxyPayGateway.php`):**
+  - **Produção 100% intacta:** `g_proxypay_enable = 1`, `g_proxypay_entity_id = 11367`, `g_proxypay_api_key = SET`, `g_proxypay_sandbox` vazio (OFF).
+  - **Sandbox:** `g_proxypay_sandbox_api_key` está **`EMPTY`**. Para habilitar um teste isolado da entidade sandbox `30037` sem tocar em produção, preencher no painel **`Admin → Settings → Payment Settings` → secção `Multicaixa (ProxyPay)` → campo `ProxyPay Sandbox API Token` (`g_proxypay_sandbox_api_key`)**, mantendo **`Enable ProxyPay Sandbox?` (`g_proxypay_sandbox`) DESLIGADO**.
+- **Template Meta `kiesse_commercial_handoff_alert` (`id = 1920967272223423`, Graph API `v26.0`):**
+  - Estado live confirmado: **`status = APPROVED`**, `category = UTILITY`, `language = pt_PT`, `rejected_reason = NONE`.
+  - Na `mbanji.ao`, o campo `kiesse_commercial_handoff_template_name` permanece vazio até decisão da gestão para activar o envio fora da janela de 24h no canal comercial `504`.
+
+#### 4. Integridade operacional confirmada
+
+- **P3 continua DESACTIVADO**; `0/8` automações activas no CRM; `4` fluxos P1 em `draft` e `2` arquivados; `mbanji.ao` permanece como emissor único Meta; `g_proxypay_sandbox` desligado (produção `11367` inalterada); **0** mensagens WhatsApp enviadas a clientes ou parceiros.
