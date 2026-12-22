@@ -2037,3 +2037,33 @@ Na sequência da revisão visual solicitada pela gestão em 22/12/2026 (regra pe
    - **Confirmação visual da gestão:** recebida às `07:14 WAT` de 22/12/2026.
 4. **Integridade operacional confirmada:**
    - **P3 continua DESACTIVADO**; `0/8` automações activas no CRM; `4` fluxos P1 em `draft` e `2` arquivados; `mbanji.ao` permanece emissor único Meta; ProxyPay produção `11367` intacto (`g_proxypay_sandbox` desligado); rotina temporária de vigia da aprovação Meta removida após conclusão.
+
+
+
+### 5.35 Validação isolada do ProxyPay Sandbox (entidade 30037) (22/12/2026)
+
+Validação pedida pela gestão em 22/12/2026, após preencher o `ProxyPay Sandbox API Token` no painel (regra permanente **CONFIGURAÇÃO PRIMEIRO**: teste **100% por configuração existente**, **0 código novo** na aplicação; apenas um script temporário de teste, removido logo após a execução):
+
+1. **Estado das definições em `core_settings` (leitura, valores de chaves nunca expostos):**
+   - `g_proxypay_enable = "1"` (inalterado desde 20/11/2026).
+   - `g_proxypay_entity_id = "11367"` (produção, inalterado desde 20/11/2026).
+   - `g_proxypay_api_key` = **SET**; `g_proxypay_sandbox_api_key` = **SET** (gravado às `07:23:44`, hora registada na BD).
+   - **Atenção — `g_proxypay_sandbox = "1"` (LIGADO)**, actualizado às `07:24:12` (hora registada na BD), no mesmo momento em que o token sandbox foi guardado. Na conferência anterior (secção 5.32) estava vazio (OFF). **Não foi alterado nesta validação** (regra: não mexer nesta definição); fica a aguardar decisão da gestão.
+   - Efeito enquanto estiver ligado, segundo `modules/Booking/Gateways/ProxyPayGateway.php`: `apiBase()` passa a `https://api.sandbox.proxypay.co.ao` e é usado o token sandbox; a entidade mostrada ao cliente continua a ser `11367`; o webhook valida a entidade contra `11367`, pelo que pagamentos sandbox (entidade `30037`) seriam rejeitados com *Entity mismatch*. Ou seja, novas referências Multicaixa geradas pelo site iriam para o sandbox e não seriam pagáveis na entidade de produção.
+   - Impacto observado até à verificação: **0** reservas criadas/actualizadas e **0** metadados `proxypay_*` alterados desde as `06:00` (hora BD); **0** entradas `ProxyPay` no log de 22/12/2026.
+2. **Gateway (`modules/Booking/Gateways/ProxyPayGateway.php`):**
+   - URLs: produção `https://api.proxypay.co.ao`; sandbox `https://api.sandbox.proxypay.co.ao`.
+   - Cabeçalhos: `Authorization: Token <token>`, `Accept: application/vnd.proxypay.v2+json`.
+   - Fluxo: `POST /reference_ids` (aloca o identificador) → `PUT /references/{id}` com `amount`, `end_datetime` (ISO8601, `Africa/Luanda`) e `custom_fields`. O gateway não usa `GET`/`DELETE` de referências.
+3. **Teste HTTP isolado contra o sandbox (token lido apenas em memória):**
+   - `POST /reference_ids` → **HTTP 200**, referência de teste `764338682`.
+   - `PUT /references/764338682` (valor simbólico `100.00`, `end_datetime` +1 dia, `custom_fields.test`) → **HTTP 204** (referência criada/activada).
+   - `GET /references/764338682` → **HTTP 404**; `GET /references` → **HTTP 404**. A API RPS v2 não documenta leitura de referências (apenas `PUT`/`DELETE /references/{id}`, `POST /reference_ids`, `GET`/`DELETE /payments`), pelo que a consulta individual não é suportada; a confirmação de criação é o `204` do `PUT`.
+   - `GET /payments` → **HTTP 200**, entidade devolvida **`30037`** (confirma que o token sandbox pertence à entidade de testes `30037`); **0** pagamentos associados à referência de teste.
+   - `DELETE /references/764338682` → **HTTP 204** (referência de teste eliminada; sandbox limpo).
+   - Não foi simulado pagamento mock (`POST /payments` sandbox), para não disparar webhook para o site.
+4. **Integridade:**
+   - Nenhuma reserva criada, nenhum email ou mensagem WhatsApp enviado, nenhuma definição alterada.
+   - Reconfirmação final: `g_proxypay_enable = "1"`, `g_proxypay_entity_id = "11367"`, `g_proxypay_api_key` SET, `g_proxypay_sandbox_api_key` SET; **`g_proxypay_sandbox = "1"` continua LIGADO** (não estava OFF como previsto).
+   - **Pendente de decisão da gestão:** desligar `Enable ProxyPay Sandbox?` no painel (`Admin → Settings → Payment Settings → Multicaixa (ProxyPay)`) para repor o comportamento de produção `11367`.
+   - **P3 continua DESACTIVADO**; `0/8` automações activas no CRM; `4` fluxos P1 em `draft`; `mbanji.ao` permanece emissor único Meta.
