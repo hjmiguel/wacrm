@@ -977,7 +977,21 @@ async function processMessage(
   // the account has enabled it. Awaited inside `after()` (same reason as
   // the webhook dispatch below); `dispatchInboundToAiReply` owns its
   // eligibility gates + try/catch and never throws.
-  if (pilotGate.allowed && !contentConsumed && !interactiveReplyId && inboundText.trim()) {
+  // Reply-button / list taps (Meta type 'interactive') carry
+  // interactiveReplyId and were previously never sent to the AI. Template
+  // quick-reply taps (Meta type 'button') keep their previous handling.
+  // Interactive taps are now offered to dispatchInboundToAiReply,
+  // which only forwards them to the Kiesse partner brain when the channel
+  // is configured as a verified-partner pilot gate (Partners 050) and
+  // ignores them everywhere else, exactly as before.
+  const partnerTapCandidate =
+    Boolean(interactiveReplyId) &&
+    message.type === 'interactive'
+  if (
+    pilotGate.allowed &&
+    !contentConsumed &&
+    ((!interactiveReplyId && inboundText.trim()) || partnerTapCandidate)
+  ) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,
@@ -988,6 +1002,12 @@ async function processMessage(
       inboundMessageId: message.id,
       phoneNumberId,
       senderPhone: contactRecord.phone ?? message.from ?? '',
+      ...(partnerTapCandidate
+        ? {
+            interactiveReplyId,
+            interactiveReplyText: contentText ?? '',
+          }
+        : {}),
     })
   }
 

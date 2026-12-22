@@ -36,8 +36,32 @@ export interface KiesseHistoryItem {
   text: string
 }
 
+export interface KiesseInteractiveItem {
+  id: string
+  title: string
+  description?: string
+}
+
+/** A reply the CRM must send as WhatsApp reply buttons or a list (Partners 050). */
+export type KiesseOutboundReply =
+  | { type: 'text'; text: string }
+  | { type: 'buttons'; text: string; items: KiesseInteractiveItem[] }
+  | {
+      type: 'list'
+      text: string
+      button: string
+      section: string
+      items: KiesseInteractiveItem[]
+    }
+
 export interface KiesseBrainResult {
   replies: string[]
+  /**
+   * Ordered replies including interactive ones. Only populated with
+   * buttons/list entries when Kiesse marks the answer as the Partners
+   * channel (\`channel: 'parceiros'\`); otherwise it mirrors \`replies\`.
+   */
+  outbound: KiesseOutboundReply[]
   handoff: { requested: boolean; reason: string; summary: string }
   degraded: boolean
 }
@@ -116,12 +140,32 @@ export function parseKiesseResponse(json: unknown): KiesseBrainResult {
   }
   const body = json as Record<string, unknown>
   const replies: string[] = []
+  const outbound: KiesseOutboundReply[] = []
+  // Interactive replies are only honoured for the Partners channel, so the
+  // Clients path keeps its previous text-only behaviour.
+  const partnerChannel = body.channel === 'parceiros'
   if (Array.isArray(body.replies)) {
     for (const item of body.replies) {
       if (!item || typeof item !== 'object') continue
       const r = item as Record<string, unknown>
       const text = asString(r.text).trim()
-      if (r.type === 'text' && text) replies.push(text.slice(0, 4000))
+      if (r.type === 'text' && text) {
+        replies.push(text.slice(0, 4000))
+        outbound.push({ type: 'text', text: text.slice(0, 4000) })
+        continue
+      }
+      if (partnerChannel && (r.type === 'buttons' || r.type === 'list')) {
+        const structured = parseInteractiveReply(r, r.type)
+        if (structured) {
+          outbound.push(structured)
+          continue
+        }
+        const fallback = asString(r.fallback_text).trim() || text
+        if (fallback) {
+          replies.push(fallback.slice(0, 4000))
+          outbound.push({ type: 'text', text: fallback.slice(0, 4000) })
+        }
+      }
     }
   }
   const h =
@@ -129,17 +173,53 @@ export function parseKiesseResponse(json: unknown): KiesseBrainResult {
       ? (body.handoff as Record<string, unknown>)
       : {}
   const requested = h.requested === true
-  if (replies.length === 0 && !requested) {
+  if (replies.length === 0 && outbound.length === 0 && !requested) {
     throw new KiesseBridgeError('Kiesse returned no reply and no handoff')
   }
   return {
     replies,
+    outbound,
     handoff: {
       requested,
       reason: asString(h.reason).slice(0, 500),
       summary: asString(h.summary).slice(0, 1500),
     },
     degraded: body.degraded === true,
+  }
+}
+
+
+function parseInteractiveReply(
+  r: Record<string, unknown>,
+  type: 'buttons' | 'list',
+): KiesseOutboundReply | null {
+  const bodyText = asString(r.text).trim()
+  if (!bodyText || !Array.isArray(r.items)) return null
+  const maxItems = type === 'list' ? 10 : 3
+  const maxTitle = type === 'list' ? 24 : 20
+  const items: KiesseInteractiveItem[] = []
+  const seen = new Set<string>()
+  for (const raw of r.items) {
+    if (!raw || typeof raw !== 'object') continue
+    const it = raw as Record<string, unknown>
+    const id = asString(it.id).trim()
+    const title = asString(it.title).trim()
+    if (!id || !title || id.length > 200 || seen.has(id)) continue
+    seen.add(id)
+    const item: KiesseInteractiveItem = { id, title: title.slice(0, maxTitle) }
+    const description = asString(it.description).trim()
+    if (type === 'list' && description) item.description = description.slice(0, 72)
+    items.push(item)
+    if (items.length >= maxItems) break
+  }
+  if (items.length === 0) return null
+  if (type === 'buttons') return { type, text: bodyText.slice(0, 1024), items }
+  return {
+    type,
+    text: bodyText.slice(0, 1024),
+    button: (asString(r.button).trim() || 'Escolher acção').slice(0, 20),
+    section: (asString(r.section).trim() || 'Opções').slice(0, 24),
+    items,
   }
 }
 
@@ -155,6 +235,11 @@ export interface CallKiesseArgs {
   history: KiesseHistoryItem[]
   /** Optional Meta phone_number_id so Kiesse routes 050 (Partners) vs 501 (Clients). */
   phoneNumberId?: string
+  /**
+   * Optional id of the tapped reply button / list row (Partners 050).
+   * Sent only when non-empty, so plain-text requests keep the same body.
+   */
+  interactiveId?: string
   fetchImpl?: typeof fetch
   now?: () => number
 }
@@ -178,6 +263,9 @@ export async function callKiesseBrain(
   }
   if (args.phoneNumberId && args.phoneNumberId.trim()) {
     payload.phone_number_id = args.phoneNumberId.trim()
+  }
+  if (args.interactiveId && args.interactiveId.trim()) {
+    payload.interactive_id = args.interactiveId.trim().slice(0, 200)
   }
   const body = JSON.stringify(payload)
   const timestamp = String(Math.floor(now() / 1000))
