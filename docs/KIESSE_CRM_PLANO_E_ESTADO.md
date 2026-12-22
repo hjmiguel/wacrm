@@ -2146,3 +2146,29 @@ Preparação final pré-Fase 2 aprovada pela gestão em 22/12/2026, segundo a re
    - Observação pré-existente (não alterada): no template legado `host_payment_confirmed`, o parâmetro do código da reserva usa o valor devolvido por `$booking->code`.
 
 5. **Invariantes finais:** `whatsapp_config = 0` no workspace Mbanji; `ai_configs.is_active = false`; fluxos 4 P1 `draft` / 2 `archived`; `8/8` automações internas ON; `flow_runs = 0`, `automation_logs = 0`; `kiesse_partner_legacy_050_pilot_enabled = "1"` (só `<parceiro piloto autorizado>`); `g_proxypay_sandbox = ""` (OFF), `g_proxypay_entity_id = "11367"`; **0** mensagens WhatsApp e **0** emails enviados; **P3 continua DESACTIVADO** e `mbanji.ao` permanece emissor único Meta.
+
+### 5.38 Fase 2 — Cutover piloto do canal Parceiros 050: auditoria pré-cutover e HOLD controlado (22/12/2026)
+
+Auditoria técnica rigorosa executada antes de virar o emissor do canal Parceiros `050` (`phone_number_id = 1421467607726047`, WABA `1540446234601654`), seguindo o runbook `docs/KIESSE_OPERACAO_E_ROLLBACK.md` e a regra **CONFIGURAÇÃO PRIMEIRO**.
+
+**Decisão técnica: HOLD (não virar a chave ainda).** Nenhuma alteração foi feita em produção: `mbanji.ao` mantém-se como emissor único Meta nos canais `501` e `050`, `whatsapp_config = 0` no workspace Mbanji, `0` mensagens enviadas.
+
+1. **Snapshot e reconciliação pré-cutover (leitura):**
+   - Snapshot sanitizado guardado em `/workspace/mbanji-backups/pre-fase2-050-20261222.json` (fora do repositório, zero segredos/tokens).
+   - Fila piloto `050` (`partner-pilot.sqlite`) 100% reconciliada: `inbox = 109` (`109 done`), `outbox = 110` (`110 sent`), `statuses = 225` (`110 sent`, `115 delivered`), heartbeat do `KiessePartnerWorker` activo (`09:02:02 WAT`), `5` reservas `unpaid` do parceiro piloto (`user_id = 7`).
+
+2. **Avaliação dos 4 critérios obrigatórios (A–D):**
+   - **Critério A (Isolamento `050` vs `501`) — PARCIAL:** confirmado via Meta Graph API (`GET /subscribed_apps`) que ambas as WABAs (`501` e `050`) estão subscritas à **mesma Meta App `1118464283946542` (`MbanjiWhassap`)** com webhook de aplicação único (`https://mbanji.ao/webhooks/whatsapp`). `GET /1421467607726047?fields=webhook_configuration` confirma ausência de `override_callback_uri`. Um override ao nível do `phone_number_id` `1421467607726047` isola o `050` sem tocar no `501`, **mas** redirecciona **todos** os remetentes do `050` (não apenas o piloto) para `crm.mbanji.ao` — pelo que exige primeiro o Critério C.
+   - **Critério B (Emissor único garantido) — PRONTO (não accionado):** na `mbanji.ao`, o atendimento nativo de entrada do `050` é pausado de forma limpa desligando `KIESSE_PARTNER_PILOT_ENABLED=false` e pausando o cron `partner-worker.php` (rollback em `< 2 min`). Não foi accionado devido aos blockers de C e D.
+   - **Critério C (Isolamento piloto no CRM e paridade funcional `050`) — BLOCKER:**
+     1. **Sem gate de piloto no motor de entrada do CRM:** nem `dispatchInboundToFlows` (`src/lib/flows/engine.ts`) nem `dispatchInboundToAiReply` (`src/lib/ai/auto-reply.ts`) verificam allowlist piloto ou `kiesse_partner_identities`. Activar fluxos ou IA no CRM com o `050` ligado responderia a qualquer dos **22 parceiros não verificados** ou terceiros.
+     2. **Sem paridade `Parceiros 2.0` no `KiesseBrain`:** `CrmBrainController::reply()` (`POST /api/kiesse/crm/reply`) invoca exclusivamente `AgentService::replyForCrm()` (Kiesse Clientes `501`), e não `KiessePartnerAgentService` (acesso contínuo A2, `PAINEL` uso único, regra bancária web-only, aprovação/recusa de reservas e handoff `504` v2). Além disso, os 2 fluxos P1 do `050` têm `trigger_type = "manual"` e `ai_configs` possui apenas 1 prompt genérico por workspace.
+     3. **Restrição single-number em `auto-reply.ts`:** a consulta a `whatsapp_config` por `account_id` usa `.maybeSingle()`, o que exige routing por `phone_number_id` (ou workspaces separados) antes de coexistirem `050` e `501` na Fase 3.
+   - **Critério D (Credenciais e webhook verificados) — PARCIAL:** `crm.mbanji.ao/api/health` responde `HTTP 200`, `GET /api/whatsapp/webhook` rejeita token inválido com `HTTP 403`, e as variáveis de ambiente necessárias (`META_APP_SECRET`, `ENCRYPTION_KEY`, `KIESSE_BRAIN_*`) existem no Hostinger; falta o registo `whatsapp_config` do `050` e o override de webhook na Meta (mantidos deliberadamente por configurar até fecho do Critério C).
+
+3. **Lacunas exactas a fechar antes de re-executar a Fase 2 (Configuração Primeiro):**
+   1. **Gate de piloto / parceiro verificado configurável no CRM (`wacrm`):** impedir execução automática de fluxos/IA no `050` para números fora da allowlist piloto / sem identidade activa em `kiesse_partner_identities`, com parâmetro editável no painel.
+   2. **Bridge `KiesseBrain` multi-canal (`mbanji.ao` + `wacrm`):** encaminhar `phone_number_id = 1421467607726047` para `KiessePartnerAgentService` (preservando `AgentService` para `501`) e passar `phone_number_id` no payload da bridge, garantindo paridade 100% de Parceiros 2.0.
+   3. **Só após (1) e (2) validados em dry-run:** criar registo `050` em `whatsapp_config`, pausar emissor nativo `050` na `mbanji.ao`, aplicar `override_callback_uri` no `phone_number_id` `1421467607726047` (sem tocar no `501`) e validar no telemóvel piloto.
+
+4. **Invariantes finais confirmados:** `501` 100% intacto na `mbanji.ao`; `050` 100% operacional na `mbanji.ao`; `whatsapp_config = 0` no workspace Mbanji; `ai_configs.is_active = false`; fluxos 4 P1 `draft` / 2 `archived`; `8/8` automações internas ON; `g_proxypay_sandbox = ""` (OFF) e `g_proxypay_entity_id = "11367"`; **0** mensagens enviadas.
