@@ -2172,3 +2172,33 @@ Auditoria técnica rigorosa executada antes de virar o emissor do canal Parceiro
    3. **Só após (1) e (2) validados em dry-run:** criar registo `050` em `whatsapp_config`, pausar emissor nativo `050` na `mbanji.ao`, aplicar `override_callback_uri` no `phone_number_id` `1421467607726047` (sem tocar no `501`) e validar no telemóvel piloto.
 
 4. **Invariantes finais confirmados:** `501` 100% intacto na `mbanji.ao`; `050` 100% operacional na `mbanji.ao`; `whatsapp_config = 0` no workspace Mbanji; `ai_configs.is_active = false`; fluxos 4 P1 `draft` / 2 `archived`; `8/8` automações internas ON; `g_proxypay_sandbox = ""` (OFF) e `g_proxypay_entity_id = "11367"`; **0** mensagens enviadas.
+
+### 5.39 Desenvolvimento pré-cutover Fase 2: filtro piloto/parceiros verificados no CRM e ponte KiesseBrain multi-canal (22/12/2026)
+
+Desenvolvimentos autorizados pela gestão para fechar os blockers identificados na secção 5.38, seguindo **CONFIGURAÇÃO PRIMEIRO** (parâmetros editáveis, validados, auditados e **desligados por omissão**). **Sem cutover:** P3 continua em **HOLD**, `whatsapp_config = 0` no workspace Mbanji, `501` e `050` 100% intactos na `mbanji.ao`, **0** mensagens enviadas.
+
+1. **O que foi reutilizado por configuração vs. o que exigiu desenvolvimento:**
+   - **Reutilizado por configuração:** `kiesse_partner_identities` (espelho read-only de parceiros verificados no CRM), `kiesse_partners_v2_enabled`, `kiesse_partners_v2_pilot_allowlist` (`<parceiro piloto autorizado>`), `kiesse_commercial_handoff_template_name = kiesse_commercial_handoff_alert_v2` e `config('kiesse_channels.partner_phone_number_id')` (`1421467607726047`).
+   - **Lacunas reais desenvolvidas (ambas inertes/OFF por omissão):**
+     1. **CRM (`hjmiguel/wacrm`, branch `kiesse/fase2-pilot-gates-050`, commit `af96cd2` — NÃO fundido em `main` para evitar deploy automático antes de aplicar a migração `083`):**
+        - `supabase/migrations/083_kiesse_inbound_pilot_gates.sql`: tabelas `kiesse_inbound_pilot_gates` (`enabled DEFAULT false`, `require_verified_partner DEFAULT true`, `pilot_allowlist TEXT[] DEFAULT '{}'`, RLS por conta) e `kiesse_inbound_pilot_gate_audit` (trilha de auditoria), além de actualização da guarda `redeem_invitation`.
+        - `src/lib/kiesse/inbound-pilot-gate.ts`: `evaluateInboundPilotGate()` — inerte quando desactivado, sem registo ou antes da migração (`42P01`); quando activado para um `phone_number_id`, valida `pilot_allowlist` e/ou registo activo não revogado em `kiesse_partner_identities` com comportamento *fail-closed* em erro.
+        - `src/app/api/kiesse/pilot-gates/route.ts`: API `GET` (`agent`+) e `PATCH` (`admin`, validação estrita de `phone_number_id` e números, rate limit e gravação obrigatória em `kiesse_inbound_pilot_gate_audit`).
+        - `src/app/api/whatsapp/webhook/route.ts`: aplica `evaluateInboundPilotGate()` antes de `dispatchInboundToFlows`, `resumeAwaitingReply`, `runAutomationsForTrigger` e `dispatchInboundToAiReply` (quando bloqueado, a mensagem fica visível na inbox sem disparar qualquer resposta automática) e passa `phoneNumberId` ao `dispatchInboundToAiReply`.
+        - `src/lib/ai/auto-reply.ts`, `src/lib/flows/meta-send.ts` e `src/lib/ai/kiesse-bridge.ts`: resolução de `whatsapp_config` por `(account_id, phone_number_id)` (em vez de assumir número único por conta), guarda defensiva do filtro piloto em `dispatchInboundToAiReply`, e envio de `phone_number_id` no payload assinado da bridge `KiesseBrain`.
+     2. **`mbanji.ao` (`bc-cms`, commit local `24814cb`, backups `.bak-20261222-gates`):**
+        - `modules/Whatsapp/Services/Crm/KiesseSettingsManager.php`: novo parâmetro booleano auditado e validado `kiesse_crm_brain_partner_050_enabled` (**omissão `0` / OFF**).
+        - `modules/Whatsapp/Controllers/CrmBrainController.php`: lê `phone_number_id` opcional no payload; quando corresponde a `1421467607726047` (`050`), exige `kiesse_crm_brain_partner_050_enabled = 1` (senão `HTTP 403 partner_brain_disabled`) e `KiesseSettingsManager::partnersV2EnabledFor($phone)` (senão `HTTP 403 partner_pilot_blocked`), encaminhando para `KiessePartnerAgentService::handle()` (paridade Parceiros 2.0: A2, `PAINEL` uso único, dados bancários web-only, reservas e handoff `504` v2) sem enviar nada directamente para a Meta. Quando `phone_number_id` é `501` ou omitido, mantém `AgentService::replyForCrm()` 100% inalterado.
+
+2. **Testes automatizados e dry-run (0 envios reais):**
+   - **`wacrm` (`kiesse/fase2-pilot-gates-050`):** `npx tsc --noEmit` (**0 erros**) e suite completa `npx vitest run` (**196/196 ficheiros**, **2 138/2 138 testes PASS**), incluindo `inbound-pilot-gate.test.ts`, `kiesse-bridge.test.ts` (encaminhamento de `phone_number_id`) e `auto-reply-kiesse.test.ts` (resolução multi-canal por `phone_number_id`, bloqueio de parceiro não verificado e permissão do `<parceiro piloto autorizado>`).
+   - **`mbanji.ao` (`CrmBrainController` com `Http::fake()` e transacção SQL revertida — 0 alterações na BD, 0 envios):**
+     - `050` com flag OFF por omissão → `HTTP 403 partner_brain_disabled` (**PASS**).
+     - `050` com flag ON em transacção revertida + parceiro não verificado → `HTTP 403 partner_pilot_blocked` (**PASS**).
+     - `050` com flag ON + `<parceiro piloto autorizado>` + `DADOS BANCARIOS` → `HTTP 200`, `channel = parceiros`, devolve mensagem web-only (`mbanji.ao/login`) (**PASS**).
+     - `050` com flag ON + `<parceiro piloto autorizado>` + `PAINEL` → `HTTP 200`, `channel = parceiros`, gera link temporário de uso único `kiesse/parceiro/acesso/...` (revertido no rollback) (**PASS**).
+     - `501` (`1257422020797773`) → continua a encaminhar para `AgentService::replyForCrm()` sem alterações (**PASS**).
+     - `php -l`: 0 erros de sintaxe.
+
+3. **Invariantes finais confirmados (cutover continua em HOLD):**
+   - `whatsapp_config = 0` no workspace Mbanji; `ai_configs.is_active = false`; 4 fluxos P1 `draft`; `8/8` automações internas ON; `kiesse_crm_brain_partner_050_enabled = 0` (omissão OFF); `501` e `050` 100% operacionais na `mbanji.ao`; `g_proxypay_sandbox = ""` (OFF) e `g_proxypay_entity_id = "11367"`; **0** mensagens WhatsApp e **0** emails enviados.
