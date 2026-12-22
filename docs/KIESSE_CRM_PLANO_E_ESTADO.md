@@ -4619,3 +4619,36 @@ Pedido da gestão em 22/12/2026 (13:12 WAT): «Seguimento da venda, ser proactiv
 8. **Verificações:** `php -l` sem erros em todos os ficheiros alterados; `GET https://mbanji.ao/` → `HTTP 200`.
 
 9. **Invariantes:** seguimento desligado e não agendado; 0 mensagens WhatsApp enviadas; nenhum template criado/submetido na Meta; sem cutover do `050`; webhooks, `whatsapp_config`, flags de piloto, `g_proxypay_sandbox`, entidade `11367` e canal `501` na Meta intactos; envio automático do CRM não activado; cotação `/kiesse/cotacao/{token}` continua só de leitura (P1.V).
+
+### 5.46 Seguimento proactivo de venda (Clientes 501) — ponte configurável no CRM, execução 1/min e activação global (22/12/2026)
+
+Com autorização expressa da gestão às 13:41–13:42 WAT (22/12/2026) para expor os parâmetros editáveis no CRM mantendo o envio na `mbanji.ao` pelo canal Clientes 501 e **activar o seguimento para todos os clientes** (`enabled=1`, `pilot_only=0`):
+
+1. **Inventário prévio (Configuração Primeiro):**
+   - **mbanji.ao:** já existiam o serviço `Modules\Whatsapp\Services\KiesseSalesFollowupService`, o comando `kiesse:sales-followup`, a tabela idempotente `kiesse_sales_followup_log`, os 13 parâmetros em `KiesseSettingsManager::SALES_FOLLOWUP_KEYS` (com validação e auditoria em `kiesse_setting_audit_logs`) e o formulário administrativo na `mbanji.ao`. O worker de 1/min (`~/.kiesse/partner-worker.php`) corria activamente via cron do hPanel (`partner-worker` + `kiesse:mirror-flush`), mas não invocava `kiesse:sales-followup` nem `schedule:run`.
+   - **crm.mbanji.ao:** workspace Mbanji (`Clientes 501` e `Parceiros 050` em `kiesse_mirror_accounts` e `kiesse_agent_profiles`), sem ligação directa do 501 em `whatsapp_config` (apenas número de teste) e sem parâmetros ou painel para gerir o seguimento proactivo da `mbanji.ao`.
+   - **Justificação do desenvolvimento mínimo:** configuração isolada no CRM não chegava porque o CRM não consegue enviar pelo 501 nem ler/escrever os parâmetros em `core_settings` da `mbanji.ao`. Para manter **fonte única de verdade** sem duplicar lógica nem dados, desenvolveu-se apenas a ponte HMAC mínima entre o CRM e a `mbanji.ao`.
+
+2. **O que foi configurado na `mbanji.ao` (auditado em `kiesse_setting_audit_logs`):**
+   - `kiesse_sales_followup_pilot_only = 0` (activação global, não restrita à lista piloto).
+   - `kiesse_sales_followup_enabled = 1` (seguimento activo).
+   - Mantidos os valores por omissão configuráveis no painel: 1.º contacto = `5 min`, 2.º contacto = `24 h`, máx. lembretes = `2`, idade máx. = `24 h`, pontos = `opcoes_cotacao,resumo_confirmacao,qualificacao`, template fora de 24 h = vazio (não envia fora da janela de 24 h).
+
+3. **O que foi desenvolvido:**
+   - **Ponte HMAC na `mbanji.ao`** (backup `modules/Whatsapp/Routes/api.php.bak-20261222-segcrm`):
+     - Novo controlador `Modules\Whatsapp\Controllers\CrmSalesFollowupSettingsController` e rota `POST /api/kiesse/crm/sales-followup/settings` (`throttle:30,1`), autenticada por HMAC-SHA256 (`kiesse-handoff-v1`, segredo `kiesse_handoff.secret`, sem aceitar segredo de piloto isolado).
+     - Acções `read` (lê os 13 parâmetros efectivos, limites, textos por omissão, contagens de envio e últimas 10 alterações auditadas mascaradas) e `update` (validação atómica de todos os campos e regra cruzada `second_delay_hours * 60 > first_delay_minutes`, gravação via `KiesseSettingsManager::updateSettingWithAudit`).
+     - Smoke test live: assinatura inválida → `HTTP 401`; assinatura válida (`read`) → `HTTP 200`.
+   - **Execução 1/min na `mbanji.ao`** (backup `~/.kiesse/partner-worker.php.bak-20261222-segcrm`):
+     - Adicionado bloco `try/catch` em `~/.kiesse/partner-worker.php` sob o `flock` existente: quando `KiesseSettingsManager::salesFollowupEnabled()` é falso, não executa nada (`DISABLED`); quando activo, invoca `Artisan::call('kiesse:sales-followup')`.
+   - **Painel configurável no CRM (`hjmiguel/wacrm`, branch `kiesse/sales-followup-panel` — pronto para revisão/deploy):**
+     - Biblioteca `src/lib/kiesse/sales-followup.ts` (validação, derivação automática do endpoint a partir de `KIESSE_HANDOFF_SYNC_URL`, assinatura HMAC) + 5 testes unitários em `src/lib/kiesse/sales-followup.test.ts` (todos aprovados) + `tsc --noEmit` sem erros.
+     - Rota admin `GET/PATCH /api/kiesse/sales-followup` (`requireRole('admin')`, verificação de origem, rate limit e escopo `Clientes 501`).
+     - Componente `KiesseSalesFollowupPanel` montado no separador de configuração do agente **Kiesse Clientes** em `/agents`. Nenhum número, atraso ou texto hardcoded.
+
+4. **Dry-run pré-activação e execução real (22/12/2026):**
+   - **Dry-run (`enabled=true`, `pilot_only=false`):** exactamente 2 candidatos elegíveis — sessão `123` (`********9248`, `opcoes_cotacao`, passo 1, modo `session`, 64 min de silêncio) e sessão `126` (`********9795`, `opcoes_cotacao`, passo 1, modo `session`, 1148 min de silêncio). Excluídas: 1 `opt_out`, 16 `conversa_antiga`, 14 `atendimento_humano`, 2 `parceiro`, 4 `encaminhado_equipa`, 2 `sem_pedido_identificado`, 2 `sem_historico`, 1 `cliente_falou_por_ultimo`, 3 `fora_janela_24h_sem_template`, 1 `reserva_em_curso_processing`.
+   - **Envio real via cron 1/min (`partner-worker.php`):** às 13:49:49–13:49:50 WAT foram enviados exactamente os 2 seguimentos previstos — sessão `123` (`********9248`, `sent`) e sessão `126` (`********9795`, `sent`) — com 0 erros em `worker-errors.log`.
+   - **Idempotência confirmada:** verificado às 13:53:14 WAT após múltiplos ciclos de 1 minuto — `kiesse_sales_followup_log` manteve exactamente 2 registos, sem duplicados.
+
+5. **Invariantes preservadas:** nenhum cutover do canal `050`; nenhum template submetido à Meta; envio automático pelo número de teste do CRM mantém-se desligado; webhook/callback de produção Kiesse Clientes, `g_proxypay_sandbox` e backups preservados.
