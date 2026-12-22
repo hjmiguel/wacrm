@@ -4785,3 +4785,25 @@ A gestão aprovou os pontos 1, 2 e 4 da proposta da nova auditoria de mensagens 
    - A conversa de cliente encaminhada às 15:43 WAT continua em atendimento humano sem resposta. Não foi contactada.
 
 6. **Invariantes:** 0 mensagens WhatsApp ou emails enviados; lista piloto do encaminhamento inalterada; nenhum template criado ou submetido à Meta; `501`, app Meta e callback não alterados; `g_proxypay_sandbox` intacto; botões de ligação do parceiro continuam desligados; nenhum backup apagado.
+
+### 5.52 Publicação das melhorias aprovadas: encaminhamento comercial honesto e seguimento menos insistente na mbanji.ao, menu de Parceiros em 4 secções no CRM (22/12/2026)
+
+A gestão autorizou às 18:58 WAT de 22/12/2026 a publicação do código preparado e testado na secção 5.51.
+
+1. **mbanji.ao — pontos 1 e 2 (publicado):**
+   - Antes de substituir, confirmou-se que os 6 ficheiros de produção eram iguais aos originais usados na preparação.
+   - Backups prévios (sufixo `.bak-20261222-mba79pub`, ao lado de cada ficheiro): `modules/Whatsapp/Services/AgentTools.php`, `modules/Whatsapp/Services/Crm/KiesseCommercialHandoffService.php`, `modules/Whatsapp/Services/Crm/KiesseSettingsManager.php`, `modules/Whatsapp/Services/KiesseSalesFollowupService.php`, `modules/Whatsapp/SettingClass.php` e `modules/Whatsapp/Views/admin/settings/whatsapp.blade.php`.
+   - Os 6 ficheiros publicados são iguais, byte a byte (MD5), aos preparados em `/workspace/mba79-melhorias/modules`. `php -l` sem erros nos 5 ficheiros PHP; Blade de produção compilado sem erros. Cache de vistas limpa.
+   - Novos parâmetros, todos auditados: `kiesse_commercial_handoff_honest_notice_enabled` (omissão ligado), `kiesse_commercial_handoff_unnotified_customer_text` (vazio = texto por omissão), `kiesse_sales_followup_repeat_cooldown_minutes` (omissão 240), `kiesse_sales_followup_max_per_conversation_24h` (omissão 2) e os três textos por fase `kiesse_sales_followup_text_first_*` (vazios = texto geral ou omissão). Nenhum destes foi gravado manualmente.
+   - Verificação em produção, só de leitura: sem aviso à equipa, a mensagem ao cliente é «Obrigado pela sua mensagem. Registei o seu pedido para acompanhamento pela nossa equipa…» com o WhatsApp comercial; com aviso, mantém-se «Vou encaminhar a sua conversa…».
+   - `GET https://mbanji.ao/` → `HTTP 200`; `/login` → `HTTP 200`. `kiesse:sales-followup --dry-run`: 0 candidatos; 1.º contacto 30 min; seguimento activo.
+   - Registo de erros: uma ocorrência às 19:01 WAT sobre a pasta de vistas `themes/Base` inexistente; a mesma mensagem já aparece às 13:30 WAT de hoje e em 20/12, antes desta publicação. O site responde normalmente.
+
+2. **CRM — ponto 4 (publicado):**
+   - Backup: versão anterior de `main` (`f36fb6a`) e cópias locais dos dois ficheiros alterados (`/workspace/mba79-melhorias/crm/backup-20261222-mba79pub/`).
+   - Commit `34c5d01` em `main` de `hjmiguel/wacrm`, avanço directo a partir de `f36fb6a`, sem force push. Só 3 ficheiros: `src/lib/ai/kiesse-bridge.ts`, `src/lib/ai/auto-reply.ts` e o teste novo `src/lib/ai/kiesse-bridge-sections.test.ts`, iguais aos preparados e testados. Antes do commit: `vitest` 199/199 ficheiros, 2156/2156 testes aprovados; `tsc --noEmit` sem erros.
+   - Deploy automático Hostinger: build `01a29ee9-a542-7726-9cfc-af1c36d56735` do commit `34c5d01`, concluído e publicado (cerca de 19:02 WAT). A versão activa do CRM aponta para esse build, e o código-fonte usado no build é igual ao preparado.
+   - `GET https://crm.mbanji.ao/api/health` → `HTTP 200` (`status: ok`, `database: ok`); `/login` → `HTTP 200`.
+   - `kiesse_partner_cta_buttons_enabled` continua `0`. O menu em 4 secções ainda não foi observado numa conversa real; não foi enviada nenhuma mensagem de teste.
+
+3. **Invariantes e reversão:** nenhuma reposição foi necessária. Lista piloto do encaminhamento comercial inalterada (2 números). 0 mensagens WhatsApp ou emails enviados; a conversa encaminhada às 15:43 WAT não foi contactada. Nenhum template submetido à Meta; `g_proxypay_sandbox` intacto; nenhum backup apagado. Reversão: repor os ficheiros `.bak-20261222-mba79pub` na mbanji.ao; no CRM, reverter o commit `34c5d01` em `main`.
