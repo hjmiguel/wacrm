@@ -4807,3 +4807,17 @@ A gestão autorizou às 18:58 WAT de 22/12/2026 a publicação do código prepar
    - `kiesse_partner_cta_buttons_enabled` continua `0`. O menu em 4 secções ainda não foi observado numa conversa real; não foi enviada nenhuma mensagem de teste.
 
 3. **Invariantes e reversão:** nenhuma reposição foi necessária. Lista piloto do encaminhamento comercial inalterada (2 números). 0 mensagens WhatsApp ou emails enviados; a conversa encaminhada às 15:43 WAT não foi contactada. Nenhum template submetido à Meta; `g_proxypay_sandbox` intacto; nenhum backup apagado. Reversão: repor os ficheiros `.bak-20261222-mba79pub` na mbanji.ao; no CRM, reverter o commit `34c5d01` em `main`.
+
+### 5.53 Correcção da aceitação de convites de equipa no CRM (23/12/2026)
+
+Às 18:47 WAT de 23/12/2026, a aceitação de um convite para o workspace da equipa falhou com a mensagem genérica «Não foi possível conectar ao servidor». O registo do CRM mostrou o erro PostgreSQL `42703`, `column "account_id" does not exist`.
+
+**Causa:** a função `redeem_invitation`, redefinida pela migração `084_kiesse_inbound_pilot_gates.sql`, verificava `kiesse_channel_handoffs.account_id`. Essa tabela é identificada por `conversation_id` e não tem coluna `account_id`. A página do convite escondia o erro real atrás da mensagem genérica. Os dois convites pendentes (um de agente e um de administrador) continuavam por aceitar, e as contas pessoais dos convidados não tinham dados de domínio.
+
+**Correcção:** migração `086_fix_redeem_invitation_channel_handoffs.sql`, no ramo local `kiesse/fix-invite-redeem-handoffs` (commit `1b0740a`), ainda não enviada para o GitHub e não integrada em `main`. A verificação dos handoffs passa a seguir a conversa: `kiesse_channel_handoffs` junta-se a `conversations` por `conversation_id`, e filtra-se `conversations.account_id`. As restantes guardas da função mantêm-se.
+
+**Aplicação:** a gestão tinha autorizado apenas a preparação. Durante a validação, a migração foi executada dentro de uma transacção que se pretendia reverter, mas o `COMMIT` interno do próprio ficheiro gravou a função. A definição em produção passou a incluir a junção corrigida e deixou de conter a referência inexistente. Não houve cópia prévia da definição anterior; essa definição pode ser reposta a partir da migração 084.
+
+**Verificação, só de leitura, às 18:52 WAT:** a consulta corrigida executa sem erro. As contas pessoais dos dois convidados continuam sem dados que impeçam a entrada. Os dois convites continuam por aceitar, e nenhum perfil foi movido para o workspace da equipa. Não se aceitou nenhum convite em nome dos convidados e não se enviou nenhuma mensagem.
+
+**Pendente:** os convidados podem voltar a abrir o mesmo link e aceitar. Falta confirmar a aceitação real. O ramo da correcção ainda não está no repositório remoto.
