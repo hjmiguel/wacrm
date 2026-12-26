@@ -5041,3 +5041,26 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 - Cópias de segurança dos ficheiros alterados e das definições comerciais anteriores em `storage/app/backups/mba94-20261226/`.
 
 **Verificação.** `php -l` sem erros nos ficheiros PHP alterados. Dry-run só de leitura: um pedido com aprovação `pending` escolhe `kiesse_commercial_booking_pending` e, como recurso, `kiesse_commercial_handoff_alert_v2`; uma reserva com aprovação `approved` e uma reserva sem aprovação de disponibilidade continuam a escolher `host_booking_created`. Nenhuma mensagem WhatsApp foi enviada na verificação.
+
+### 5.62 Réveillon indisponível nas casas do Edssany Mussulo e do Casas no Mussulo, e calendário respeitado pela Kiesse (26/12/2026)
+
+**Pedido.** Marcar como indisponíveis para o Réveillon (31/12/2026 e 01/01/2027) as casas do Edy (Edssany Mussulo) e do Daniel (Casas no Mussulo), e responder automaticamente ao cliente caso haja solicitação nessas datas.
+
+**CONFIGURAÇÃO PRIMEIRO.** O bloqueio foi feito apenas pelo calendário nativo de disponibilidade do Booking Core (linhas por dia com active = 0), sem despublicar anúncios e sem código novo para o bloqueio em si. Inventário do atendimento Kiesse: a pré-reserva e o resumo do cliente já chamavam os métodos nativos de disponibilidade (Space::isAvailableInRanges / Hotel::getRoomsAvailability), que lêem bc_space_dates / bc_hotel_room_dates; mas a pesquisa pesquisar_ofertas tratava as datas como «só informativas» e devolvia alojamentos bloqueados, a recusa de disponibilidade não trazia alternativas, e as alternativas após recusa do parceiro não verificavam o calendário.
+
+**Bloqueio aplicado (dados).**
+- Edssany Mussulo (vendor 178): 28 casas em bc_spaces (24 publicadas, 4 rascunho) e o quarto publicado 53 «Pousada inteira (6 casas)» do hotel publicado 20 «Pousada Villa Mar Mussulo» (bc_hotel_room_dates). Experiências em bc_boats (iates, jet ski, buggy, transfer) não foram bloqueadas por não serem casas.
+- Daniel Nunda Lussati / Casas no Mussulo (vendor 155): 56 casas em bc_spaces (37 publicadas, 19 rascunho).
+- Datas: 2026-12-31 00:00:00 e 2027-01-01 00:00:00, active = 0. 158 linhas novas e 10 linhas existentes (rascunhos 111–115, antes active = 1) passaram a active = 0; 2 linhas novas no quarto 53.
+- Cópia de segurança das linhas anteriores e registo dos ids inseridos/alterados: storage/app/backups/mba97-reveillon-block-20261226.json.
+- Como as casas são reservadas por noite, a estadia de 31/12 a 01/01 e a noite de 01/01 (saída a 02/01) ficam indisponíveis; 30/12 (saída a 31/12), a partir de 02/01 e 15–16/01 continuam disponíveis.
+
+**Desenvolvimento (lacuna não coberta por configuração).**
+- Novo Modules\Whatsapp\Services\Crm\KiesseCalendarAvailabilityService: usa os métodos nativos de disponibilidade; filtra a pesquisa de space/hotel quando há datas; gera alternativas publicadas e disponíveis nas mesmas datas; prepara a resposta de indisponibilidade com alternativas.
+- AgentTools::pesquisarOfertas() passa data_inicio/data_fim aos adaptadores; SpaceOfferAdapter e HotelOfferAdapter excluem alojamentos indisponíveis nessas datas antes de limitar a 20.
+- AgentTools::criarPreReserva() e ClientBookingReview::prepare() devolvem, quando a oferta está indisponível, disponivel = false, as alternativas disponíveis nessas datas e instruções para informar o cliente, sem criar reserva nem contactar o anfitrião.
+- KiesseAlternativeSuggestionsService (alternativas após recusa) exclui casas/hotéis indisponíveis nas datas da reserva recusada.
+- Parâmetro novo no painel (Definições WhatsApp), com validação booleana e auditoria: kiesse_calendar_availability_filter_enabled (ON por omissão). O número de alternativas reutiliza kiesse_declined_alternatives_limit.
+- Cópias de segurança dos ficheiros anteriores: storage/app/backups/mba97-kiesse-calendar-20261226/.
+
+**Verificação.** php -l sem erros em todos os ficheiros alterados. Space::isAvailableInRanges() e o adaptador Kiesse: todas as 84 casas indisponíveis de 31/12 a 01/01, de 31/12 a 02/01 e na noite de 01/01; todas as casas publicadas disponíveis em 15–16/01, 30–31/12 e 02–03/01. Hotel 20 indisponível no Réveillon e disponível em 15–16/01. Dry-run sem telefone (sem envios): pesquisa «Mussulo» para o Réveillon já não devolve casas dos vendors 155/178 nem o hotel 20; para 15–16/01 volta a devolvê-los. Pedido indisponível devolve alternativas disponíveis (ex.: Vivenda imperial T9 Mussulo, Vivenda T7 Na curva da sepa mussulo, vivenda V6 mussulo). Nenhuma reserva nem aprovação foi criada pelo dry-run e nenhuma mensagem foi enviada.
