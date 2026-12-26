@@ -5064,3 +5064,36 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 - Cópias de segurança dos ficheiros anteriores: storage/app/backups/mba97-kiesse-calendar-20261226/.
 
 **Verificação.** php -l sem erros em todos os ficheiros alterados. Space::isAvailableInRanges() e o adaptador Kiesse: todas as 84 casas indisponíveis de 31/12 a 01/01, de 31/12 a 02/01 e na noite de 01/01; todas as casas publicadas disponíveis em 15–16/01, 30–31/12 e 02–03/01. Hotel 20 indisponível no Réveillon e disponível em 15–16/01. Dry-run sem telefone (sem envios): pesquisa «Mussulo» para o Réveillon já não devolve casas dos vendors 155/178 nem o hotel 20; para 15–16/01 volta a devolvê-los. Pedido indisponível devolve alternativas disponíveis (ex.: Vivenda imperial T9 Mussulo, Vivenda T7 Na curva da sepa mussulo, vivenda V6 mussulo). Nenhuma reserva nem aprovação foi criada pelo dry-run e nenhuma mensagem foi enviada.
+
+
+### 5.63 Reservas reais no pipeline do crm.mbanji.ao (26/12/2026)
+
+**Pedido.** Resolver o tema das reservas não aparecerem no pipeline do crm.mbanji.ao.
+
+**Causa raiz.**
+- A sincronização de reservas mbanji.ao → CRM (`KiesseBookingSyncService` → `POST /api/kiesse/bookings/sync` → `sync_kiesse_booking`) continuava limitada ao piloto: na mbanji.ao, `KIESSE_BOOKING_SYNC_PILOT_ALLOWLIST` continha apenas o telefone do piloto e `KIESSE_BOOKING_SYNC_TEST_MODE=true`; no CRM, o receptor só aceitava snapshots cujo telefone fosse exactamente `KIESSE_BOOKING_SYNC_PILOT_PHONE` e com `test_mode` igual ao do CRM. As reservas reais eram ignoradas antes de qualquer envio.
+- O segredo `KIESSE_BOOKING_SYNC_SECRET` da mbanji.ao tinha deixado de coincidir com o do CRM desde 22/12 (alteração `guard050`), pelo que qualquer envio recebia `HTTP 401`.
+- O `KIESSE_BOOKING_SYNC_URL` da mbanji.ao apontava para o domínio temporário de preview do Hostinger em vez de `https://crm.mbanji.ao`.
+- Desde o cutover híbrido (5.49), o canal anfitrião passou a ligação directa e saiu de `kiesse_mirror_accounts`; `sync_kiesse_booking` exigia um canal espelhado com etiqueta «parceiros …», pelo que o pipeline «Kiesse Parceiros — Operações» rejeitava tudo com `mirror scope unavailable`.
+- Clientes com telefone estrangeiro (por exemplo +351) eram rejeitados pela validação exclusiva de telemóveis angolanos (+2449…) nos dois lados.
+- Na página Pipelines, o pipeline aberto por omissão era o mais antigo («Pipeline de vendas», vazio), e não «Kiesse Clientes — Reservas».
+- Resultado anterior: só 12 cartões de reservas internas de teste (`[TESTE INTERNO]`) existiam nos pipelines Kiesse.
+
+**Configuração aplicada.**
+- mbanji.ao (`.env`): `KIESSE_BOOKING_SYNC_PILOT_ALLOWLIST` esvaziado (sem restrição de piloto), `KIESSE_BOOKING_SYNC_TEST_MODE=false`, `KIESSE_BOOKING_SYNC_URL=https://crm.mbanji.ao/api/kiesse/bookings/sync`, `KIESSE_BOOKING_SYNC_SECRET` realinhado com o do CRM (valor não registado). Cópia anterior: `.env.bak-20261226-mba98`.
+- CRM (`hbuilds/config/.env`): `KIESSE_BOOKING_SYNC_TEST_MODE=false` e novo `KIESSE_BOOKING_SYNC_SCOPE=all`. Cópia anterior: `~/backups/mba98-20261226/crm.env.bak`. Nota: o processo Node.js do Hostinger recebe as variáveis da configuração da plataforma e não relê este ficheiro; por isso o receptor publicado lê `SCOPE` e `TEST_MODE` deste ficheiro em cada pedido (ver desenvolvimento).
+
+**Desenvolvimento (lacunas não cobertas por configuração).**
+- mbanji.ao `KiesseBookingSyncService`: aceita telefones E.164 internacionais (8–15 dígitos) além dos angolanos; reservas em `draft` nunca são sincronizadas. Cópia anterior em `~/backups/mba98-20261226/`.
+- CRM, branch `kiesse/mba98-pipeline-sync` (commit `b53e855`, não fundido em `main`): parâmetro `KIESSE_BOOKING_SYNC_SCOPE` (`pilot` por omissão, mantém o comportamento anterior; `all` aceita qualquer telefone E.164 válido; valor inválido desactiva o receptor); parser aceita E.164 internacional; página Pipelines abre por omissão «Kiesse Clientes — Reservas» quando existe; migração `086_kiesse_partner_pipeline_hybrid.sql`. Testes vitest 21/21 e `tsc --noEmit` sem erros.
+- Supabase: migração 086 aplicada — `sync_kiesse_booking` aceita o papel `parceiros` quando o workspace mantém um canal espelhado activo e tem ligação directa `connected` em `whatsapp_config` (modo híbrido). Permissões inalteradas (EXECUTE só `service_role`/postgres). Definição anterior guardada em `/workspace/mba98/bk/` (posto de trabalho do agente), com cópias CSV de `deals`, `kiesse_booking_projection`, `pipelines` e `kiesse_mirror_accounts`.
+- Publicação no CRM: o build de produção activo (`01a29ee9`) foi ajustado directamente nos ficheiros compilados com as mesmas alterações do commit `b53e855`, porque não foi possível recompilar no servidor e a branch não está em `main`. Acrescentou-se a leitura de `KIESSE_BOOKING_SYNC_SCOPE`/`TEST_MODE` a partir de `hbuilds/config/.env`. Cópias dos ficheiros compilados anteriores: `~/backups/mba98-20261226/crm-build/`. **Atenção:** um novo deploy automático a partir de `main` substitui este ajuste; é necessário fundir `kiesse/mba98-pipeline-sync` em `main` antes do próximo deploy, e definir `KIESSE_BOOKING_SYNC_SCOPE=all` e `KIESSE_BOOKING_SYNC_TEST_MODE=false` nas variáveis Node.js do Hostinger.
+
+**Backfill e verificação.**
+- Reenviadas pelo serviço normal (assinado) 14 reservas reais não rascunho: #1000056, #1000074, #1000082, #1000083, #1000084, #1000109, #1000112, #1000113, #1000131, #1000133, #1000135, #1000138, #1000139 e #1000140. Todas `synced` nos dois papéis; reexecução idempotente (`unchanged`).
+- Pipeline «Kiesse Clientes — Reservas»: 13 cartões reais em «Recusada ou expirada» e 1 em «Aprovada — aguarda pagamento» (#1000135), além dos cartões internos de teste.
+- Pipeline «Kiesse Parceiros — Operações»: 13 cartões reais em «Disponibilidade recusada» e 1 em «Disponibilidade aprovada» (#1000135), além dos cartões internos de teste.
+- #1000140, #1000139, #1000138, #1000056 e #1000074 estão em «Recusada ou expirada» (Clientes) e «Disponibilidade recusada» (Parceiros). Sem cartões duplicados dentro do mesmo pipeline (cada reserva tem um cartão por pipeline).
+- Nenhuma mensagem WhatsApp/email enviada: total de mensagens no CRM inalterado (820), 0 execuções de automação pendentes, eventos sombra inalterados (só `test_mode`).
+- Visibilidade (simulação RLS): os utilizadores do workspace Mbanji do CRM vêem os pipelines Kiesse e os cartões. Duas contas indicadas como utilizadoras do CRM pertencem a workspaces próprios distintos e, por isso, não vêem os pipelines do workspace Mbanji; a integração dessas contas no workspace Mbanji fica para decisão do responsável.
+- `php -l` sem erros; `/api/health` do CRM `HTTP 200`. Sincronização automática futura: os eventos de criação/actualização de reserva e o fluxo de aprovação de disponibilidade chamam `KiesseBookingSyncService`, agora sem allowlist de piloto.
