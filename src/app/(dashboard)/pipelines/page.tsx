@@ -47,6 +47,14 @@ const SPEC_DEFAULT_STAGES = [
   { nameKey: "won", color: "#22c55e", position: 4 }, // green
 ] as const;
 
+// MBA-98: abrir por omissão o pipeline de reservas Kiesse quando existir,
+// em vez do "Pipeline de vendas" (vazio) que é o mais antigo do workspace.
+const KIESSE_DEFAULT_PIPELINE = "Kiesse Clientes — Reservas";
+function defaultPipelineId(list: Pipeline[]): string {
+  const preferred = list.find((p) => p.name === KIESSE_DEFAULT_PIPELINE);
+  return (preferred ?? list[0]).id;
+}
+
 export default function PipelinesPage() {
   const t = useTranslations("Pipelines.page");
   const tGate = useTranslations("GatedButton");
@@ -160,7 +168,7 @@ export default function PipelinesPage() {
       setPipelines(list);
       if (list.length > 0) {
         setSelectedPipelineId((prev) =>
-          prev && list.some((p) => p.id === prev) ? prev : list[0].id,
+          prev && list.some((p) => p.id === prev) ? prev : defaultPipelineId(list),
         );
       } else {
         setSelectedPipelineId("");
@@ -204,7 +212,7 @@ export default function PipelinesPage() {
     setPipelines(list);
     if (list.length === 0) setSelectedPipelineId("");
     else if (!list.some((p) => p.id === selectedPipelineId))
-      setSelectedPipelineId(list[0].id);
+      setSelectedPipelineId(defaultPipelineId(list));
   }, [loadPipelines, selectedPipelineId]);
 
   const refreshStages = useCallback(async () => {
