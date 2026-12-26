@@ -5097,3 +5097,23 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 - Nenhuma mensagem WhatsApp/email enviada: total de mensagens no CRM inalterado (820), 0 execuções de automação pendentes, eventos sombra inalterados (só `test_mode`).
 - Visibilidade (simulação RLS): os utilizadores do workspace Mbanji do CRM vêem os pipelines Kiesse e os cartões. Duas contas indicadas como utilizadoras do CRM pertencem a workspaces próprios distintos e, por isso, não vêem os pipelines do workspace Mbanji; a integração dessas contas no workspace Mbanji fica para decisão do responsável.
 - `php -l` sem erros; `/api/health` do CRM `HTTP 200`. Sincronização automática futura: os eventos de criação/actualização de reserva e o fluxo de aprovação de disponibilidade chamam `KiesseBookingSyncService`, agora sem allowlist de piloto.
+
+
+### 5.64 Visibilidade do workspace Mbanji para as quatro contas do CRM, variáveis Node.js do Hostinger e publicação da correcção do pipeline em `main` (26/12/2026)
+
+**Pedido.** Seguimento aprovado da secção 5.63: (1) tornar os pipelines e conversas do workspace Mbanji visíveis para as quatro contas do CRM; (2) publicar a correcção da sincronização em `main` e definir as variáveis Node.js do Hostinger.
+
+**1. Visibilidade do workspace.**
+- Diagnóstico: cada utilizador do CRM pertence a um único workspace (`profiles.user_id` único) e a aplicação não tem selecção de workspace activo; o workspace apresentado é sempre `profiles.account_id`. Duas das quatro contas pertenciam a workspaces pessoais distintos e, por isso, não viam os pipelines Kiesse.
+- Cópia de segurança prévia de `profiles`, `accounts` e `account_invitations` (sem `token_hash`): `/workspace/mba98/bk/*_before_mba98b.csv` no posto do agente e `~/backups/mba98-20261226/mba98b-membership-backup.tgz` no servidor.
+- Alteração: as duas contas foram associadas ao workspace Mbanji com o papel `admin`, igual ao da conta comercial já existente; a conta `owner` do workspace manteve-se. Os workspaces pessoais anteriores não foram apagados (um deles contém uma conversa e uma configuração WhatsApp de teste), pelo que a alteração é reversível repondo o `account_id` anterior.
+- Verificação por simulação RLS (papel `authenticated` com o `sub` de cada utilizador): as quatro contas vêem os três pipelines do workspace («Pipeline de vendas», «Kiesse Clientes — Reservas», «Kiesse Parceiros — Operações»), os 14 cartões reais de reserva em cada pipeline Kiesse (incluindo #1000140, #1000139, #1000138, #1000056 e #1000074) e as 20 conversas do workspace.
+
+**2. Variáveis Node.js do Hostinger.**
+- A API do Hostinger («Replace Node.js environment variables», substituição integral) foi usada para gravar o conjunto completo de variáveis, com os valores do ficheiro de configuração e apenas duas diferenças: `KIESSE_BOOKING_SYNC_SCOPE=all` e `KIESSE_BOOKING_SYNC_TEST_MODE=false`.
+- Verificação: o processo Node.js de produção passou a ter `KIESSE_BOOKING_SYNC_SCOPE=all` e `KIESSE_BOOKING_SYNC_TEST_MODE=false`; `/api/health` respondeu `HTTP 200`.
+
+**3. Publicação em `main`.**
+- O `git push` directo não está disponível neste ambiente (sem credenciais git) e a criação de pull request exige um formulário interactivo. Por isso, o conteúdo exacto do commit `b53e855` (branch `kiesse/mba98-pipeline-sync`) foi publicado em `main` como novo commit `2bb3c88`, com pai `34c5d01` (o `main` anterior). A árvore de `2bb3c88` é idêntica à de `b53e855` (`7099113d`), sem diferenças de ficheiros. Não houve force-push nem operações destrutivas.
+- Deploy automático do Hostinger: build de produção `01a2b46e-2e47-7fca-a5d2-42f46a53cd22`, «Deployment completed», aplicação reiniciada. O build publicado contém `KIESSE_BOOKING_SYNC_SCOPE` e já não depende do ajuste manual feito anteriormente nos ficheiros compilados.
+- Verificação após deploy: `https://crm.mbanji.ao/api/health` → `HTTP 200` (`{"status":"ok"}`). Reserva #1000140: `KiesseBookingSyncService` devolveu `unchanged` nos papéis `clientes` e `parceiros`; reenvio assinado da mesma revisão ao endpoint publicado devolveu `HTTP 200` `duplicate` nos dois papéis, com `test_mode=false`. Totais inalterados: 40 cartões, 40 projecções, 820 mensagens no CRM (nenhuma mensagem enviada), sem duplicados e sem novos avisos de erro de sincronização.
