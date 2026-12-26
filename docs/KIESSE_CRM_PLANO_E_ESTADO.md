@@ -5019,3 +5019,25 @@ As restantes verificações (`isPaused` usado pelo encaminhamento comercial e pe
 - A conversa de cliente que permanecia em pausa por atendimento humano após uma falha técnica foi reactivada na mbanji.ao com a transição de retoma manual já existente (`KiesseHandoffService::setPaused` com `paused = 0` e `reason = 'manual_resume'`) e a reposição de `whatsapp_sessions.human_takeover = 0`, sem o que a Kiesse continuaria bloqueada. O evento de espelho `handoff_state` (`paused = false`) foi entregue ao CRM com HTTP 200.
 - Verificação posterior: na mbanji.ao a linha de handoff está com `paused = 0` e a sessão com `human_takeover = 0`; no CRM, `kiesse_channel_handoffs` mostra `paused = false` (`confirmed`) e `conversations.ai_autoreply_disabled = false`. A auto-retoma configurável de 24 horas (secção 5.58) mantém-se activa.
 - Nenhuma mensagem WhatsApp ou email foi enviado nesta operação de fecho.
+
+### 5.61 Aviso comercial de nova reserva com o estado correcto enquanto aguarda o proprietário (26/12/2026)
+
+**Problema.** O aviso WhatsApp de nova reserva enviado à área comercial pela mbanji.ao usava sempre o template `host_booking_created`, cujo texto fixo diz «Status: Aguardando Pagamento» e «O hóspede recebeu a referência Multicaixa EMIS para efetuar o pagamento». Quando o pedido ainda aguarda a confirmação de disponibilidade do proprietário (aprovação de disponibilidade `pending`, sem pagamento nem referência gerados), essa informação é incorrecta.
+
+**Causa.** `Modules\Whatsapp\Listeners\SendWhatsappBookingListen::notifyCommercialArea()` lia apenas `kiesse_commercial_booking_notify_template` (configurado como `host_booking_created`) e não distinguia o estado da aprovação. O mesmo método é chamado por `AvailabilityApprovalNotification::notifyPendingWhatsapp()` quando um pedido fica pendente, que é precisamente o momento em que o proprietário ainda não respondeu.
+
+**CONFIGURAÇÃO PRIMEIRO.** Inventário: o painel (Definições WhatsApp) já tinha o template comercial, o idioma e o destino, mas um único template para todos os estados; nenhum template aprovado no canal cliente descrevia um pedido pendente dirigido à área comercial. Foi criado na Meta, no canal cliente, o template UTILITY `pt_PT` `kiesse_commercial_booking_pending` (saudação «Área Comercial Mbanji», propriedade, hóspede, check-in, check-out, hóspedes, total, «Status: Aguarda confirmação do proprietário» e nota de que a referência Multicaixa EMIS só é enviada ao hóspede depois da confirmação). À data desta secção o template continuava `PENDING` na Meta.
+
+**Configuração (painel, com validação e auditoria).** Novos parâmetros editáveis em Definições WhatsApp:
+- `kiesse_commercial_booking_notify_pending_template` = `kiesse_commercial_booking_pending`
+- `kiesse_commercial_booking_notify_pending_template_lang` = `pt_PT`
+- `kiesse_commercial_booking_notify_pending_fallback_template` = `kiesse_commercial_handoff_alert_v2` (aprovado, 5 variáveis)
+
+O template `kiesse_commercial_booking_notify_template` = `host_booking_created` mantém-se para reservas em que o pagamento está efectivamente pendente ou já houve aprovação.
+
+**Desenvolvimento (lacuna não coberta por configuração).**
+- `commercialAlertPlan()` escolhe o template sem enviar nada: se a última aprovação de disponibilidade da reserva estiver `pending`, usa o template de pedido pendente e, se esse envio falhar (por exemplo, ainda em aprovação na Meta), o template de recurso aprovado com o estado e os dados do pedido nas variáveis. `host_booking_created` nunca é usado nesse estado, nem no recurso nem no texto livre final, que passa a indicar «aguarda confirmação do proprietário».
+- No evento de criação de reserva, o envio legado de `host_booking_created` ao anfitrião pelo canal cliente é omitido enquanto a aprovação estiver `pending`. O aviso ao anfitrião de pedido pendente continua a sair pelo canal anfitrião com o template próprio de novo pedido, que já indica que o cliente só paga depois da confirmação.
+- Cópias de segurança dos ficheiros alterados e das definições comerciais anteriores em `storage/app/backups/mba94-20261226/`.
+
+**Verificação.** `php -l` sem erros nos ficheiros PHP alterados. Dry-run só de leitura: um pedido com aprovação `pending` escolhe `kiesse_commercial_booking_pending` e, como recurso, `kiesse_commercial_handoff_alert_v2`; uma reserva com aprovação `approved` e uma reserva sem aprovação de disponibilidade continuam a escolher `host_booking_created`. Nenhuma mensagem WhatsApp foi enviada na verificação.
