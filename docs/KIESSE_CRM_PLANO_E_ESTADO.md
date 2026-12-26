@@ -4895,3 +4895,37 @@ A gestão aprovou o procedimento proposto na secção 5.55 e pediu atenção ao 
 - Cliente, `booking_created` (501): «A sua reserva foi criada com sucesso», sem texto de estado de pagamento.
 - Depois da aprovação, a reserva passa a `unpaid` (aguardando pagamento). O aviso de aprovação ao cliente, dentro da janela de 24 horas, inclui entidade, referência e montante apenas se já existir uma referência Multicaixa; caso contrário, informa que o parceiro confirmou e que os dados de pagamento serão enviados em breve. Este notificador não cria a referência. A referência é gerada e enviada pelo trabalho `SendApprovedPaymentReference` apenas para pedidos com origem WhatsApp ou seguimento web, dentro da janela de 24 horas. Na recusa, a mensagem diz que o pedido não foi confirmado, que o pagamento foi bloqueado e que não houve cobrança.
 - Limite de template Meta: `host_booking_created`, usado no aviso à área comercial e no aviso legado ao anfitrião quando a ponte 050 não encaminha, tem no corpo fixo «Status: Aguardando Pagamento» e afirma que o hóspede recebeu a referência Multicaixa. Não há variável de estado, pelo que o texto não pode ser corrigido sem um novo template aprovado. O template aprovado foi mantido para não interromper a entrega. Se a gestão quiser que esse aviso diga «Aguarda confirmação do proprietário» enquanto o pedido está em `processing`, é necessário submeter um novo template.
+
+
+### 5.57 Cobrança proactiva do prazo de 1 hora para o anfitrião responder sobre a disponibilidade (26/12/2026)
+
+A gestão pediu que o sistema seja proactivo para que os anfitriões respondam em 1 hora sobre a disponibilidade dos seus imóveis.
+
+**Inventário (Configuração Primeiro).** Na mbanji.ao existiam o aviso inicial ao parceiro e a expiração `booking:expire-availability-approvals` (cron directo do hPanel a cada 15 minutos, expiração às 48 horas). Não havia lembretes intermédios nem escalonamento à 1 hora. Na WABA Parceiros existe o template aprovado `kiesse_partner_approval_reminder` (`pt_PT`), específico para lembrar um pedido que continua a aguardar confirmação. Foi escolhido em vez de `kiesse_partner_new_booking`, cujo texto diz «recebeu um novo pedido» e seria enganador num lembrete.
+
+**Parâmetros editáveis no painel WhatsApp** (SettingClass, formulário, validação e auditoria em KiesseSettingsManager / `kiesse_setting_audit_logs`):
+- `kiesse_host_sla_enabled` = `1`
+- `kiesse_host_sla_first_reminder_minutes` = `20` (limites 5–240)
+- `kiesse_host_sla_second_reminder_minutes` = `45` (limites 10–360)
+- `kiesse_host_sla_escalate_minutes` = `60` (limites 15–720)
+- Regra cruzada: 1.º lembrete < 2.º lembrete < escalonamento. Valores fora dos limites ou fora de ordem são rejeitados e o valor anterior é preservado.
+- Nenhum número de telefone ficou no código. O escalonamento usa o destino já configurado em `kiesse_commercial_handoff_target` e o template configurado em `kiesse_commercial_handoff_template_name` (`kiesse_commercial_handoff_alert_v2`, `pt_PT`).
+
+**Desenvolvimento.** Novo serviço `Modules\Booking\Services\HostAvailabilitySlaService` e comando `booking:remind-availability-approvals`, com opção `--dry-run`. O comando considera apenas aprovações `pending` com `expires_at` futuro cuja reserva está `processing`.
+- Aos 20 minutos sem resposta: 1.º lembrete ao parceiro pela WABA 050 (`kiesse_partner_approval_reminder`) e email de lembrete.
+- Aos 45 minutos: 2.º lembrete urgente pela WABA 050 e email urgente, indicando os minutos que faltam para completar o prazo.
+- Aos 60 minutos: alerta à área comercial com a reserva, o imóvel, o nome e o telefone do parceiro, o tempo decorrido e a acção de contactar o anfitrião directamente. Não usa o fluxo de encaminhamento que pausa conversas.
+- Idempotência pelas metas `kiesse_host_sla_r1_sent_at`, `kiesse_host_sla_r2_sent_at` e `kiesse_host_sla_escalated_at`, reservadas antes do envio. Se o executor estiver parado e várias etapas ficarem em atraso, envia só a etapa mais recente e marca as anteriores como ultrapassadas, para não enviar uma rajada.
+- Aos 60 minutos a reserva **não** é expirada nem cancelada. A expiração continua a cargo do comando existente.
+- O email inicial ao parceiro (`AvailabilityApprovalNotification`, estado `vendor`) passa a pedir que confirme ou recuse a disponibilidade no prazo de 1 hora.
+
+**Agendamento.** O comando ficou registado em `app/Console/Kernel.php` e também em `routes/console.php`, porque esta aplicação Laravel 11 agenda a partir de `routes/console.php` (`schedule:list` mostra `*/5 * * * *`). O `crontab` não está disponível por SSH. A lista de cron jobs do hPanel mostra que a mbanji.ao **não** invoca `php artisan schedule:run` (esse comando só existe para outros sites da conta). A expiração das aprovações corre por cron directo. Para a cobrança correr de facto, o worker de 1 minuto já existente (`~/.kiesse/partner-worker.php`) passou a invocar o comando quando o minuto é múltiplo de 5 e `kiesse_host_sla_enabled = 1`. Não foi criado um cron novo.
+
+**Backups:** ficheiros alterados com sufixo `.bak-20261226-host-sla-1h`; definições anteriores em `storage/logs/` com permissões 600.
+
+**Verificação (sem envios reais):**
+- `php -l` sem erros nos ficheiros alterados e criados, incluindo o worker.
+- Comando listado em `php artisan list`; `schedule:list` mostra a execução a cada 5 minutos.
+- `booking:remind-availability-approvals --dry-run`: activo, limiares 20/45/60, 0 pedidos pendentes activos, 0 acções.
+- Teste sintético em memória das transições: 19 min nenhuma; 20 min 1.º lembrete; 45 min 2.º lembrete; 60 min escalonamento; repetição da mesma etapa não volta a enviar; aos 70 min sem marcas anteriores só há escalonamento. Resultado: aprovado.
+- Nenhuma meta de SLA foi gravada e não havia pedidos pendentes, pelo que não houve envio de WhatsApp nem de email.
