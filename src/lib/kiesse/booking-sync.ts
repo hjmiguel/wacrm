@@ -24,7 +24,7 @@ export function parseBookingSnapshot(raw: Buffer): BookingSnapshot | null {
     || !Number.isSafeInteger(x.booking_id) || x.booking_id<=0
     || !Number.isSafeInteger(x.revision) || x.revision<=0
     || !['clientes','parceiros'].includes(x.role) || typeof x.test_mode!=='boolean'
-    || typeof x.phone!=='string' || !/^\+2449\d{8}$/.test(x.phone)
+    || typeof x.phone!=='string' || !/^\+[1-9]\d{7,14}$/.test(x.phone)
     || !['pending','approved','rejected','expired'].includes(x.approval)
     || !['unpaid','paid'].includes(x.payment)
     || !Number.isSafeInteger(x.amount_minor) || x.amount_minor<0 || x.amount_minor>99_999_999_999

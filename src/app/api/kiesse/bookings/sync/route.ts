@@ -52,11 +52,14 @@ export async function POST(request: Request) {
   const secret=process.env.KIESSE_BOOKING_SYNC_SECRET ?? ''
   const pilot=process.env.KIESSE_BOOKING_SYNC_PILOT_PHONE ?? ''
   const testMode=process.env.KIESSE_BOOKING_SYNC_TEST_MODE
+  // MBA-98: 'all' aceita reservas de qualquer telefone E.164 (produção); omissão/'pilot' mantém o piloto.
+  const scope=(process.env.KIESSE_BOOKING_SYNC_SCOPE ?? 'pilot').trim()
   const mirror=mirrorConfig()
   if(process.env.KIESSE_BOOKING_SYNC_ENABLED!=='true' || secret.length<32 || !mirror
     || secret===mirror.secret || secret===process.env.KIESSE_BRAIN_SECRET
     || secret===process.env.KIESSE_CRM_DECISION_SECRET || secret===process.env.KIESSE_CRM_BUSINESS_SECRET
-    || !/^\+2449\d{8}$/.test(pilot) || !['true','false'].includes(testMode??'')) return reply('disabled',404)
+    || !/^\+2449\d{8}$/.test(pilot) || !['true','false'].includes(testMode??'')
+    || !['pilot','all'].includes(scope)) return reply('disabled',404)
   const reader=request.body?.getReader()
   if(!reader) return reply('invalid',400)
   const chunks: Uint8Array[]=[]
@@ -73,7 +76,7 @@ export async function POST(request: Request) {
   const raw=Buffer.concat(chunks,size)
   if(!verifyBookingSignature(raw,request.headers.get('x-kiesse-timestamp')??'',request.headers.get('x-kiesse-signature')??'',secret)) return reply('unauthorized',401)
   const event=parseBookingSnapshot(raw)
-  if(!event || event.phone!==pilot || event.test_mode!==(testMode==='true')) return reply('invalid_event',422)
+  if(!event || (scope!=='all' && event.phone!==pilot) || event.test_mode!==(testMode==='true')) return reply('invalid_event',422)
   try {
     // Capture previous stage before atomic sync so we only dispatch when the stage truly changes.
     const previousDeal = await readProjectionDeal(mirror.accountId, event.booking_id, event.role, event.test_mode).catch(() => null)
