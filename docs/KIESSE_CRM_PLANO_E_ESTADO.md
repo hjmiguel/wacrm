@@ -4929,3 +4929,40 @@ A gestão pediu que o sistema seja proactivo para que os anfitriões respondam e
 - `booking:remind-availability-approvals --dry-run`: activo, limiares 20/45/60, 0 pedidos pendentes activos, 0 acções.
 - Teste sintético em memória das transições: 19 min nenhuma; 20 min 1.º lembrete; 45 min 2.º lembrete; 60 min escalonamento; repetição da mesma etapa não volta a enviar; aos 70 min sem marcas anteriores só há escalonamento. Resultado: aprovado.
 - Nenhuma meta de SLA foi gravada e não havia pedidos pendentes, pelo que não houve envio de WhatsApp nem de email.
+
+
+### 5.58 Template de retoma na WABA 501 e auto-retoma configurável da Kiesse após atendimento humano (26/12/2026)
+
+A gestão pediu que os utilizadores possam ser sempre contactados mesmo quando a janela de 24 horas do WhatsApp expirou, e que nenhum cliente volte a ficar sem resposta quando escreve dias depois de um encaminhamento para atendimento humano. Foram aprovadas duas medidas: um template genérico de retoma e a auto-retoma configurável da Kiesse.
+
+**1. Template de retoma `kiesse_retomar_atendimento` (WABA Clientes 501).**
+- Antes da submissão confirmou-se que o template não existia na WABA 501.
+- Submetido pela Graph API: `pt_PT`, categoria `UTILITY`, corpo «Olá {{1}}, aqui é a equipa Mbanji. Temos uma atualização sobre {{2}}. Responda a esta mensagem para continuarmos o seu atendimento.», com exemplos «João» e «o seu pedido de reserva no Mussulo».
+- Resposta da Meta: id `3121408174866127`, estado `PENDING`, categoria `UTILITY`. A leitura posterior confirmou o mesmo estado e o texto submetido.
+- O bloqueio de texto livre após 24 horas é imposto pela Meta; o template permite reabrir a conversa fora da janela, e uma nova mensagem do cliente reabre a janela automaticamente.
+
+**Lista «Modelos» do CRM.** O selector de modelos da caixa de entrada do crm.mbanji.ao lê a tabela local `message_templates` (Supabase) e mostra apenas os modelos com estado `APPROVED`. Essa tabela é preenchida pela acção «Sincronizar» (sincronização a partir da Meta) no gestor de modelos. O webhook de estado de templates só actualiza linhas já existentes pelo `meta_template_id` e, além disso, os eventos da WABA 501 chegam à mbanji.ao, que não reencaminha eventos de templates para o CRM. Por isso, depois de a Meta aprovar o template, um operador deve carregar em «Sincronizar» uma vez para que ele apareça em «Modelos».
+
+**2. Auto-retoma da Kiesse após inactividade no atendimento humano.**
+
+**Inventário (Configuração Primeiro).** A pausa da resposta automática da Kiesse no canal Clientes 501 é decidida na mbanji.ao pela tabela `kiesse_conversation_handoffs` (`paused = 1`), verificada em `ProcessInboundMessage` através de `KiesseHandoffService::isPaused`. A ferramenta de encaminhamento marca também `whatsapp_sessions.human_takeover = 1`, que o `AgentService` respeita. No CRM, `kiesse_channel_handoffs` é apenas o espelho desse estado para a caixa de entrada; a mbanji.ao é a fonte de verdade da pausa. Não existia nenhum parâmetro de retoma automática.
+
+**Parâmetros editáveis no painel WhatsApp** (SettingClass, formulário, validação e auditoria em KiesseSettingsManager / `kiesse_setting_audit_logs`):
+- `kiesse_handoff_auto_resume_enabled` = `1` (interruptor 0/1, omissão 1)
+- `kiesse_handoff_auto_resume_hours` = `24` (inteiro 1–168, omissão 24). Valores como 0, 200, texto ou decimais são rejeitados e o valor anterior é preservado.
+
+**Desenvolvimento.** Novo método `KiesseHandoffService::isPausedForInbound`, usado apenas por `ProcessInboundMessage` quando chega uma nova mensagem de cliente. Se a conversa está pausada, a auto-retoma está activa e todas as linhas pausadas do telefone (canal `clientes` ou `all`) têm `updated_at` anterior ao prazo configurado, o método:
+- repõe `paused = 0`, `reason = 'auto_resume_timeout'` e `updated_at = agora`, com actualização condicionada ao estado lido (evita corridas com uma acção simultânea do operador);
+- repõe `human_takeover = 0` na sessão WhatsApp do cliente, sem o que a Kiesse continuaria bloqueada;
+- coloca na fila de espelho um evento `handoff_state` com `paused = false`, para o CRM actualizar `kiesse_channel_handoffs`;
+- regista `INFO` «Kiesse AI auto-resumed after human handoff inactivity» apenas com canal, horas e número de linhas, sem telefone.
+
+As restantes verificações (`isPaused` usado pelo encaminhamento comercial e pelo canal Parceiros 050) não mudaram e não retomam conversas. Em erro de base de dados a conversa mantém-se pausada. Não houve retoma retroactiva: as conversas actualmente em atendimento humano continuam pausadas até nova mensagem do cliente ou até um operador usar «Retomar IA».
+
+**Backups:** ficheiros alterados com sufixo `.bak-20261226-auto-resume`; definições anteriores em `storage/logs/mba87-core-settings-pre-auto-resume.json` com permissões 600.
+
+**Verificação (sem envios reais):**
+- `php -l` sem erros nos quatro ficheiros PHP alterados; o Blade das definições compila sem erros.
+- Validação: horas `0`, `200`, `abc` e `1.5` rejeitadas; o filtro do formulário preserva `24` perante `0` e `200`.
+- Teste sintético com telefone fictício dentro de uma transacção revertida: pausa de 23 h mantém-se pausada; `isPaused` simples com 25 h não altera a linha; pausa de 25 h com nova mensagem retoma (`paused = 0`, `auto_resume_timeout`, `human_takeover = 0`); com a auto-retoma desligada, 25 h mantém-se pausada; com prazo de 30 h, 25 h mantém-se e 31 h retoma. Resultado: aprovado.
+- As conversas reais em atendimento humano ficaram inalteradas e não ficaram dados sintéticos. Nenhuma mensagem WhatsApp foi enviada.
