@@ -4966,3 +4966,32 @@ As restantes verificações (`isPaused` usado pelo encaminhamento comercial e pe
 - Validação: horas `0`, `200`, `abc` e `1.5` rejeitadas; o filtro do formulário preserva `24` perante `0` e `200`.
 - Teste sintético com telefone fictício dentro de uma transacção revertida: pausa de 23 h mantém-se pausada; `isPaused` simples com 25 h não altera a linha; pausa de 25 h com nova mensagem retoma (`paused = 0`, `auto_resume_timeout`, `human_takeover = 0`); com a auto-retoma desligada, 25 h mantém-se pausada; com prazo de 30 h, 25 h mantém-se e 31 h retoma. Resultado: aprovado.
 - As conversas reais em atendimento humano ficaram inalteradas e não ficaram dados sintéticos. Nenhuma mensagem WhatsApp foi enviada.
+
+### 5.59 Alternativas proactivas ao cliente quando o parceiro recusa a disponibilidade (26/12/2026)
+
+**Pedido.** Quando há uma recusa de disponibilidade, enviar proactivamente ao cliente opções de alternativas.
+
+**Inventário (Configuração Primeiro).** O aviso de recusa ao cliente é enviado pelo WhatsApp 501 em `KiesseClientDecisionNotifier` (chamado por `AvailabilityApprovalWorkflow` após a decisão do parceiro), com texto livre dentro da janela de 24 horas e o template UTILITY aprovado `kiesse_booking_declined_or_expired` fora dela. Não existia qualquer mecanismo de sugestão de alternativas nem parâmetros associados. A lacuna foi coberta por desenvolvimento, com quatro parâmetros editáveis no painel WhatsApp.
+
+**Parâmetros editáveis no painel WhatsApp** (SettingClass, formulário, validação e auditoria em KiesseSettingsManager / `kiesse_setting_audit_logs`):
+- `kiesse_declined_alternatives_enabled` = `1` (interruptor 0/1, omissão 1)
+- `kiesse_declined_alternatives_limit` = `3` (inteiro 1–5, omissão 3). Os valores 0, 6, 9, texto e decimais são rejeitados e o valor anterior é preservado.
+- `kiesse_declined_alternatives_email_enabled` = `1` (interruptor 0/1, omissão 1)
+- `kiesse_declined_alternatives_template` = `kiesse_booking_declined_alternatives` (nome de template validado)
+
+**Desenvolvimento.**
+- Novo `KiesseAlternativeSuggestionsService`: para a reserva recusada, lê anúncios publicados (`status = publish`, `deleted_at` nulo) do mesmo tipo de serviço (espaços, hotéis, barcos, tours, carros, eventos), excluindo o anúncio recusado. Prefere a mesma localização e completa com outros anúncios publicados do mesmo tipo se não houver suficientes. Ordena pelo preço efectivo (`COALESCE(NULLIF(sale_price, 0), price)`; nos barcos, `min_price`, `price_per_day`, `price_per_hour`) mais próximo do preço do anúncio recusado. Devolve título, preço em Kz e URL pública real (`/space/{slug}`, `/hotel/{slug}`, `/boat/{slug}`, `/tour/{slug}`, `/car/{slug}`, `/event/{slug}`). Inclui formatadores para WhatsApp, para o parâmetro compacto do template (linha única, sem quebras de linha nem tabulações, máximo 450 caracteres, retirando alternativas inteiras em vez de cortar uma ligação) e para email HTML e texto simples.
+- `KiesseClientDecisionNotifier`, apenas em `rejected` e com a funcionalidade activa e alternativas encontradas:
+  - janela de 24 horas aberta: a mensagem de recusa passa a incluir a lista de alternativas e o convite a responder com a opção preferida;
+  - janela fechada: tenta o template configurado em `kiesse_declined_alternatives_template` (`pt_PT`, 4 parâmetros); se a Meta devolver erro (por exemplo, template ainda pendente), usa automaticamente o template aprovado de recusa `kiesse_booking_declined_or_expired`;
+  - email proactivo (se `kiesse_declined_alternatives_email_enabled = 1` e o email da reserva for válido): HTML com versão em texto simples, formal, com as alternativas e ligações, contactos comerciais e fecho «Com os melhores cumprimentos». Qualquer falha de email é registada sem bloquear o WhatsApp.
+- A idempotência existente por reserva e decisão mantém-se; com a funcionalidade desligada, o comportamento anterior fica inalterado.
+
+**Template Meta.** `kiesse_booking_declined_alternatives` submetido na WABA 501: `pt_PT`, categoria `UTILITY`, id `29089930184019896`, estado `PENDING` no momento da submissão.
+
+**Backups:** ficheiros alterados com sufixo `.bak-20261226-declined-alt`; definições anteriores em `storage/logs/mba88-core-settings-pre-declined-alt.json` com permissões 600.
+
+**Verificação:**
+- `php -l` sem erros nos ficheiros PHP alterados e criados; o Blade das definições compila e a vista renderiza os quatro campos.
+- Consulta directa para uma reserva recusada de espaço em Luanda: três espaços publicados em Luanda, ordenados pelo preço mais próximo, com URLs públicas que respondem HTTP 200.
+- Teste sintético do notificador com cliente WhatsApp simulado, dentro de uma transacção revertida: janela aberta inclui as alternativas; janela fechada usa o template de alternativas quando aceite; quando a Meta o recusa, usa o template aprovado de recusa; com a funcionalidade desligada mantém-se o comportamento anterior; com o email desligado não há email; a segunda chamada é tratada como duplicado. Registos de decisão reais inalterados e nenhuma mensagem WhatsApp enviada.
