@@ -5139,3 +5139,24 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 **Verificação (dry-run, sem mensagens reais).** Script automatizado com HTTP, email, filas e notificações simulados; pedidos de teste removidos no fim. 36 verificações passaram, incluindo: `car` directo para todos os parceiros de Rent-a-Car (incluindo parceiros em modo plataforma sem comissão individual); `space`, `hotel` e `tour` inalterados; checkout web de viatura com `gateways` vazio, botão «Enviar pedido de reserva» e `doCheckout` com modo directo, sem gateway nem referência; bridge WhatsApp de `car` em modo directo e `space` inalterado; conteúdos ao anfitrião com `#ID`, viatura, datas, nome e telefone do cliente; conteúdos ao cliente e à área comercial com `#ID` e sem referência Multicaixa/EMIS; payload CRM sem referência. `php -l` sem erros em todos os ficheiros alterados; caches de vistas, configuração e rotas limpas. `https://mbanji.ao/`, `/car` e uma página `/car/...` publicada responderam HTTP 200.
 
 **Limitação.** O canal anfitrião não tem um template aprovado específico para o encaminhamento directo de Rent-a-Car. Fora da janela de 24 h, o template `kiesse_partner_new_booking` entrega a referência, a viatura, as datas e o contacto do cliente, mas o seu texto fixo ainda diz que o cliente só poderá pagar depois da confirmação do parceiro. Um template dedicado (parceiro, #ID, viatura, datas, valor, cliente, contacto) seria mais claro; depois de aprovado, basta indicá-lo em `kiesse_partner_direct_handoff_template`.
+
+### 5.66 Template dedicado do canal anfitrião para pedidos directos ao parceiro (27/12/2026)
+
+**Pedido.** Criar e submeter um template WhatsApp UTILITY dedicado no canal anfitrião para os pedidos encaminhados directamente ao parceiro (Rent-a-Car e outros tipos configurados em `partner_direct_booking_object_models`), usado fora da janela de 24 h.
+
+**Template submetido.**
+- Nome: `kiesse_partner_direct_request` — categoria UTILITY, idioma `pt_PT`, submetido na WABA do canal anfitrião.
+- Corpo: «Olá, recebeu um novo pedido na Mbanji para tratar diretamente com o cliente.» seguido de referência do pedido (#{{1}}), serviço/viatura ({{2}}), datas ({{3}}), valor estimado ({{4}}) e cliente e contacto ({{5}}), e da instrução «Este pedido não gera referência bancária na plataforma. Por favor, entre em contacto diretamente com o cliente para dar continuidade ao processo.» Fecha com «Com os melhores cumprimentos, Equipa Mbanji». Foram fornecidos exemplos fictícios para as cinco variáveis.
+- Estado na verificação após a submissão: `PENDING` (sem motivo de rejeição).
+
+**Configuração primeiro.**
+- Cópia de segurança prévia: `storage/app/backups/mba99-rentacar-template-20261227/` (ficheiros alterados e snapshot JSON das chaves relevantes de `core_settings`).
+- Novas definições editáveis no painel, nas definições de WhatsApp/Kiesse:
+  - `kiesse_partner_direct_request_template` = `kiesse_partner_direct_request`
+  - `kiesse_partner_direct_request_template_lang` = `pt_PT`
+  - `kiesse_partner_direct_request_fallback_template` = `kiesse_partner_new_booking`
+- Os campos validam o formato (nome: minúsculas, números e underscore; idioma: `xx` ou `xx_XX`); valores inválidos são ignorados em tempo de execução e usa-se o valor por defeito.
+
+**Comportamento.** Fora da janela de 24 h, o aviso ao anfitrião pelo canal anfitrião usa o template dedicado com os cinco parâmetros (referência sem #, serviço/viatura, datas, valor estimado, nome e contacto do cliente). Se o envio falhar (por exemplo, enquanto o template estiver `PENDING`), é usado automaticamente o template de recurso aprovado configurado, com os dados do cliente na variável do serviço. Dentro da janela de 24 h mantém-se o texto livre completo. Dentro da janela não há alteração.
+
+**Verificação (dry-run, sem mensagens reais).** HTTP e email simulados; nenhum pedido criado. 6 verificações passaram: template e idioma configurados; cinco parâmetros correctos com referência, viatura, datas, valor e nome + telefone do cliente; fallback configurado com #ID e contacto; ausência de texto Multicaixa/EMIS; falha simulada do dedicado resulta em envio do template de recurso; dedicado aceite resulta em envio do dedicado. `php -l` sem erros nos três ficheiros alterados; caches de vistas e configuração limpas; página inicial e uma página de viatura publicada responderam HTTP 200.
