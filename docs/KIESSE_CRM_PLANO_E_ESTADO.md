@@ -5191,3 +5191,21 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 - As 40 páginas de evento respondem HTTP 200, mostram o cartão de divulgação e o link «Onde comprar» da fonte, sem formulário de bilhetes nem botão de reserva; todas as imagens de capa respondem HTTP 200.
 - `addToCart` de evento (web) devolve a mensagem de venda desactivada com os links; `doCheckout` de uma reserva de evento existente é recusado; o adaptador e `criar_pre_reserva` da Kiesse recusam eventos. Total de reservas inalterado.
 - Nenhuma mensagem WhatsApp nem email foi enviado.
+
+
+### 5.68 Diretriz sazonal de dezembro de 2026 na Kiesse (27/12/2026)
+
+**Pedido.** Para o Réveillon e o final de dezembro de 2026, a Kiesse deve informar os clientes de que não há disponibilidade de casas para o Réveillon, devido à elevada procura. Em dezembro, deve direcionar os pedidos para experiências, tours e eventos. As reservas de casas e dos restantes alojamentos ficam para janeiro.
+
+**Configuração primeiro.**
+- Inventário no painel da mbanji.ao (Definições > WhatsApp): o campo editável «Current system prompt» (`kiesse_system_prompt`) é o prompt lido pela Kiesse do canal cliente através de `SystemPromptService`. Não existia um campo sazonal separado, com interruptor próprio.
+- Inventário no CRM (workspace Mbanji): os perfis `kiesse_agent_profiles` dos canais cliente e anfitrião estão em modo de teste e indicam que não enviam WhatsApp. A configuração de IA desse workspace está inactiva. Por isso a diretriz de produção foi aplicada no prompt da mbanji.ao, sem alterar os perfis do CRM.
+- Cópia de segurança prévia: `storage/app/backups/mba101-kiesse-dezembro-20261227/` (prompt actual, versões arquivadas, definições Kiesse e ficheiros do serviço de prompt e da vista de definições).
+- Aplicação por configuração, sem código novo: foi acrescentado ao fim de `kiesse_system_prompt` um bloco delimitado «DIRETRIZ SAZONAL — DEZEMBRO 2026». O texto anterior do prompt foi preservado. A alteração ficou arquivada como versão 11 do prompt.
+- Conteúdo do bloco: informar que não há casas disponíveis para o Réveillon devido à elevada procura; não propor casas nem outros alojamentos para o Réveillon ou para datas de dezembro de 2026; direcionar para Tours (`https://mbanji.ao/tour`), experiências e passeios de barco (`https://mbanji.ao/boat`) e eventos (`https://mbanji.ao/event`), indicando que os eventos são apenas divulgação e que os bilhetes se compram em check-in.ao/events, ticket.ao e na agenda de eventos da verangola.net; para casas e restantes alojamentos, informar que as reservas são tratadas para janeiro e oferecer ajuda para planear essas datas.
+- Em janeiro, o bloco pode ser editado ou removido no mesmo campo «Current system prompt», em Definições > WhatsApp.
+
+**Validação.**
+- `SystemPromptService::current()` passou a devolver a versão 11 e inclui o bloco sazonal e os três links da mbanji.ao.
+- Ensaio interno do modelo, sem ferramentas e sem envio de WhatsApp: perante um pedido de casa para 15 pessoas no Réveillon, a resposta informou que não há casas disponíveis para o Réveillon devido à elevada procura, indicou tours, experiências e eventos com os links de compra de bilhetes, e ofereceu planear a estadia para janeiro.
+- Uma resposta aprovada foi enviada uma única vez pelo canal cliente a um cliente que aguardava resposta desde a noite anterior, com o mesmo conteúdo sazonal. O envio foi aceite pela Meta e ficou registado no histórico do CRM pelo espelho de mensagens. O atendimento humano dessa sessão manteve-se activo. O aviso à área comercial continua pendente e deve seguir exclusivamente pelo WhatsApp Web.
