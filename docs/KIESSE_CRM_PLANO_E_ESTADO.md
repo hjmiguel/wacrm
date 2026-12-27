@@ -5209,3 +5209,33 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 - `SystemPromptService::current()` passou a devolver a versão 11 e inclui o bloco sazonal e os três links da mbanji.ao.
 - Ensaio interno do modelo, sem ferramentas e sem envio de WhatsApp: perante um pedido de casa para 15 pessoas no Réveillon, a resposta informou que não há casas disponíveis para o Réveillon devido à elevada procura, indicou tours, experiências e eventos com os links de compra de bilhetes, e ofereceu planear a estadia para janeiro.
 - Uma resposta aprovada foi enviada uma única vez pelo canal cliente a um cliente que aguardava resposta desde a noite anterior, com o mesmo conteúdo sazonal. O envio foi aceite pela Meta e ficou registado no histórico do CRM pelo espelho de mensagens. O atendimento humano dessa sessão manteve-se activo. O aviso à área comercial continua pendente e deve seguir exclusivamente pelo WhatsApp Web.
+
+
+### 5.69 Pacotes e festas de Réveillon 2026/2027 nos eventos e na Kiesse (27/12/2026)
+
+**Pedido.** Publicar nos eventos da mbanji.ao os pacotes e festas de Réveillon 2026/2027 disponíveis em Angola, em modo divulgação, e alimentar a Kiesse com esse catálogo dentro da diretriz sazonal de dezembro.
+
+**Configuração primeiro.**
+- O módulo Event já estava em modo divulgação (`event_ticket_sales_enabled` = `0`), com o cartão «Divulgação — Onde Comprar Bilhetes» e links externos. Não foi alterado código.
+- O catálogo foi acrescentado ao campo editável «Current system prompt» (`kiesse_system_prompt`), em Definições > WhatsApp, dentro do bloco já existente «DIRETRIZ SAZONAL — DEZEMBRO 2026». O delimitador de início do bloco manteve-se, para a remoção automática de 1 de janeiro de 2027 continuar a retirar o bloco inteiro.
+- Cópia de segurança prévia: `storage/app/backups/mba103-reveillon-20261227/` (JSON de `bc_events`, `bc_event_translations` e `bc_event_dates`, o prompt actual e as versões arquivadas).
+
+**Publicação.**
+- Antes de inserir, foram consultados os eventos existentes. Já estavam publicados, e não foram duplicados: Final do Ano em Família, Réveillon Luanda, Tapete Vermelho, The Sky is Ours, Resenha de Samba, Réveillon White Edition, Réveillon Branco d’Neve e Reveillion El Mar Dourado 2026.
+- Não foram publicados como disponíveis os pacotes com prazo ultrapassado (Hotel Sivam, Hotel Luso, Lodge Kapembawé e Pululukwa Resort) nem o Réveillon de Quintal, que já constava da importação anterior e não foi acrescentado de novo.
+- Foram publicados 19 eventos novos, em estado `publish`, com link oficial externo e nota de que a Mbanji apenas divulga e não vende bilhetes nem emite referência Multicaixa:
+  - Luanda, alojamento e gala: EPIC SANA Luanda, Hotel Presidente, Palmeiras Suíte Hotel, Resort Fiesta e Blue Beach Resort (Mussulo);
+  - Luanda, jantar ou ceia: Hotel Baía, Hotel Alvalade, Hotel Trópico e almoço de Ano Novo do HCTA;
+  - Luanda e Mussulo, festas: OLUSSUM Réveillon, Canjala 2026 — Hora Zero, The Golden Night, The Last Dance, O Refúgio, Réveillon Céu Dourado e Réveillon do JP Cateco;
+  - outras províncias: Complexo Turístico Doce Mar (Cabo Ledo), Hotel FLOW (Catumbela) e BAYAYA — Réveillon na Baía das Pipas (Namibe).
+- Capas gravadas em `public_html/uploads/mba103/` e registadas em `media_files`. O total de eventos publicados passou de 40 para 59.
+
+**Kiesse.**
+- Dentro do bloco sazonal foi acrescentado o catálogo de pacotes e festas de Réveillon 2026/2027, organizado por Luanda (hotéis e gala, jantares, festas), Cabo Ledo, Benguela e Namibe, com preços indicativos, links oficiais e `https://mbanji.ao/event`.
+- A instrução mantém que não há casas privadas disponíveis para o Réveillon, que em dezembro o foco é experiências, tours, eventos e estes pacotes em divulgação, e que as casas ficam para janeiro. Esclarece que a Mbanji divulga estes pacotes e eventos, mas não vende bilhetes nem gera referência Multicaixa; a reserva ou compra faz-se nos links ou contactos oficiais, confirmando a disponibilidade.
+- `SystemPromptService::current()` passou a devolver a versão 12.
+
+**Verificação.**
+- `https://mbanji.ao/event` responde HTTP 200. As 19 páginas novas respondem HTTP 200, mostram o cartão de divulgação e a capa em `uploads/mba103/`, sem formulário de venda. As 19 capas respondem HTTP 200. As 19 páginas novas aparecem na listagem paginada de `/event`.
+- Ensaio interno do modelo, sem ferramentas e sem envio de WhatsApp: num pedido de pacotes de Réveillon em Luanda, e de casa para o Réveillon, a resposta listou hotéis com gala, jantares e festas, indicou `https://mbanji.ao/event`, disse que não há casas privadas disponíveis para o Réveillon e que a Mbanji não vende bilhetes nem gera referência Multicaixa. Num pedido fora de Luanda, indicou Doce Mar (Cabo Ledo), Hotel FLOW (Benguela), El Mar Dourado e BAYAYA (Namibe), com a mesma ressalva de divulgação.
+- Nenhuma mensagem WhatsApp nem email foi enviado nesta actualização.
