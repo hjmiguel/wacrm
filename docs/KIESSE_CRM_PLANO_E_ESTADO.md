@@ -5160,3 +5160,34 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 **Comportamento.** Fora da janela de 24 h, o aviso ao anfitrião pelo canal anfitrião usa o template dedicado com os cinco parâmetros (referência sem #, serviço/viatura, datas, valor estimado, nome e contacto do cliente). Se o envio falhar (por exemplo, enquanto o template estiver `PENDING`), é usado automaticamente o template de recurso aprovado configurado, com os dados do cliente na variável do serviço. Dentro da janela de 24 h mantém-se o texto livre completo. Dentro da janela não há alteração.
 
 **Verificação (dry-run, sem mensagens reais).** HTTP e email simulados; nenhum pedido criado. 6 verificações passaram: template e idioma configurados; cinco parâmetros correctos com referência, viatura, datas, valor e nome + telefone do cliente; fallback configurado com #ID e contacto; ausência de texto Multicaixa/EMIS; falha simulada do dedicado resulta em envio do template de recurso; dedicado aceite resulta em envio do dedicado. `php -l` sem erros nos três ficheiros alterados; caches de vistas e configuração limpas; página inicial e uma página de viatura publicada responderam HTTP 200.
+
+### 5.67 Eventos apenas em divulgação na mbanji.ao, sem venda de bilhetes (27/12/2026)
+
+**Pedido.** Enquanto a Mbanji não vende bilhetes de eventos, desactivar a venda, divulgar os eventos das páginas indicadas (check-in.ao/events, ticket.ao e verangola.net, agenda de eventos) e indicar em cada evento onde comprar os bilhetes.
+
+**Configuração primeiro.**
+- Inventário: definições de Eventos em `core_settings` (incluindo `booking_enquiry_type_event = booking_and_enquiry`), tabela `bc_events` (150 registos; nenhum publicado e futuro antes desta tarefa), módulo `modules/Event`, vistas `themes/BC/Event`, endpoints `booking/addToCart` e `booking/doCheckout` (web e API) e adaptador de eventos da Kiesse.
+- Cópia de segurança prévia: `storage/app/backups/mba100-events-20261227/` (ficheiros alterados e snapshots JSON de `bc_events`, `bc_event_translations`, `bc_event_dates` e das definições de eventos).
+- Novas definições editáveis no painel, em Definições > Eventos > «Venda de bilhetes»:
+  - `event_ticket_sales_enabled` = `0` (apenas divulgação; `1` reactiva a venda de bilhetes na Mbanji);
+  - `event_showcase_notice` = mensagem mostrada ao cliente no cartão de divulgação;
+  - `event_showcase_default_links` = bilheteiras gerais usadas quando um evento não tem link próprio (uma por linha, «Nome | https://...»).
+- Validação ao gravar (`EventTicketSales::filterSettingValues`): o modo aceita apenas `0`/`1`, a mensagem é texto simples até 600 caracteres e os links têm de ser `http`/`https`.
+
+**Desenvolvimento (lacunas que a configuração não cobria).**
+- Novas colunas em `bc_events`: `event_external_ticket_url`, `event_external_ticket_links` (JSON), `event_source_name` e `event_end_date`.
+- Bloqueio no servidor quando a venda está desactivada: `booking/addToCart` (web e API) e `Event::addToCart` recusam eventos com mensagem em português a dizer que a venda de bilhetes na Mbanji ainda não está activa e com os links onde comprar; `doCheckout` recusa reservas de eventos e a página de checkout de uma reserva de evento redirecciona para a página do evento.
+- Página do evento: o formulário de bilhetes e a barra móvel «Reservar» são substituídos pelo cartão «Divulgação — Onde Comprar Bilhetes», com a mensagem, data, local, preço informativo e botões «Comprar bilhetes em [fonte]» (`target="_blank" rel="noopener noreferrer"`). Os cartões da listagem `/event` apenas ligam à página do evento.
+- Kiesse (WhatsApp): com a venda desactivada, `criar_pre_reserva` para eventos devolve `VENDA_BILHETES_EVENTOS_DESACTIVADA` com os detalhes e onde comprar, o adaptador de eventos recusa criar reservas, a pesquisa e o detalhe incluem onde comprar, e `gerar_pagamento` não gera referência Multicaixa para reservas de eventos.
+
+**Importação.**
+- Fontes: check-in.ao/events (7 eventos), ticket.ao (28 eventos futuros na listagem; 2 destaques antigos de 2025 ignorados; o arquivo do sitemap contém eventos passados e não foi importado) e verangola.net (13 eventos).
+- Resultado: 40 eventos únicos publicados (39 novos e 1 existente actualizado), depois de juntar 8 eventos repetidos entre fontes, mantendo a descrição mais completa e todos os links de compra. Autor igual ao dos eventos existentes.
+- Imagens de capa descarregadas e registadas em `media_files` (pasta `uploads/mba100/`), sem hotlink.
+- Eventos de vários dias já iniciados recebem uma sessão em `bc_event_dates` com a data de fim, para continuarem publicados e listados até terminarem (a tarefa diária que marca eventos como terminados respeita sessões futuras).
+
+**Verificação.**
+- `https://mbanji.ao/event` responde HTTP 200 e lista 39 eventos (um evento de 26/12 já iniciado não aparece na listagem, mas a página existe).
+- As 40 páginas de evento respondem HTTP 200, mostram o cartão de divulgação e o link «Onde comprar» da fonte, sem formulário de bilhetes nem botão de reserva; todas as imagens de capa respondem HTTP 200.
+- `addToCart` de evento (web) devolve a mensagem de venda desactivada com os links; `doCheckout` de uma reserva de evento existente é recusado; o adaptador e `criar_pre_reserva` da Kiesse recusam eventos. Total de reservas inalterado.
+- Nenhuma mensagem WhatsApp nem email foi enviado.
