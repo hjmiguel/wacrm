@@ -602,6 +602,7 @@ export function MessageThread({
             message_type: "text",
             content_text: text,
             reply_to_message_id: replyToId,
+            operation_id: globalThis.crypto?.randomUUID?.(),
           }),
         });
 

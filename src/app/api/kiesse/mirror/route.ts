@@ -142,6 +142,33 @@ export async function POST(request: Request) {
       return Response.json(data)
     }
 
+    if (event.event_type === 'status' && event.agent_reply_id) {
+      const { data, error } = await supabaseAdmin().rpc('apply_kiesse_agent_reply_status', {
+        p_account_id: config.accountId,
+        p_operation_id: event.agent_reply_id,
+        p_phone_number_id: event.phone_number_id,
+        p_wamid: event.wamid,
+        p_status: event.status,
+        p_error_code: event.error_code ?? null,
+        p_error_title: event.error_title ?? null,
+        p_error_details: event.error_details ?? null,
+      })
+      if (error || !data) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+      return Response.json(data)
+    }
+
+    if (event.event_type === 'message' && event.agent_reply_id) {
+      const { data, error } = await supabaseAdmin().rpc('record_kiesse_agent_reply', {
+        p_account_id: config.accountId,
+        p_operation_id: event.agent_reply_id,
+        p_phone_number_id: event.phone_number_id,
+        p_wamid: event.wamid,
+      })
+      if (error || !data) return Response.json({ error: 'mirror_unavailable' }, { status: 503 })
+      if (data.found) return Response.json(data)
+      // Unknown operation: keep the ordinary mirror behaviour.
+    }
+
     if (event.event_type === 'status') {
       const { data, error } = await supabaseAdmin().rpc('mirror_kiesse_status', {
         p_account_id: config.accountId,

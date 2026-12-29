@@ -44,6 +44,12 @@ import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
 import type { MessageTemplate } from '@/types';
 import {
+  AgentReplyError,
+  isOperationId,
+  resolveAgentReplyRoute,
+  sendAgentReply,
+} from '@/lib/kiesse/agent-reply';
+import {
   resolveTemplateRow,
   templateBodyParams,
   templateContentText,
@@ -90,6 +96,11 @@ export interface SendMessageParams {
   interactivePayload?: InteractiveMessagePayload | null;
   replyToMessageId?: string | null;
   senderId?: string | null;
+  /**
+   * Set only by the dashboard route for a human reply. Enables routing by
+   * the conversation's origin channel when that channel's panel switch is on.
+   */
+  humanReply?: { operationId?: string | null };
 }
 
 export interface SendMessageResult {
@@ -257,6 +268,35 @@ export async function sendMessageToConversation(
   const sendTarget = resolvedTarget.target;
   const hasValidPhone = resolvedTarget.isPhone;
   const sanitizedPhone = hasValidPhone ? sendTarget : '';
+
+  // Origin-channel routing for human replies. Returns null (today's path)
+  // unless the mirrored channel of the latest inbound has the switch on.
+  if (params.humanReply && senderId) {
+    try {
+      const route = await resolveAgentReplyRoute(supabaseAdmin, accountId, conversationId);
+      if (route) {
+        const opId = params.humanReply.operationId;
+        if (opId != null && !isOperationId(opId)) {
+          throw new SendMessageError('bad_request', 'operation_id inválido', 400);
+        }
+        return await sendAgentReply(supabaseAdmin(), route, {
+          accountId,
+          conversationId,
+          agentId: senderId,
+          phone: hasValidPhone ? sanitizedPhone : null,
+          messageType,
+          text: contentText,
+          replyToMessageId,
+          operationId: opId,
+        });
+      }
+    } catch (err) {
+      if (err instanceof AgentReplyError) {
+        throw new SendMessageError(err.code, err.message, err.status);
+      }
+      throw err;
+    }
+  }
 
   // WhatsApp config, account-scoped.
   const { data: config, error: configError } = await db

@@ -7,6 +7,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiPlayground } from '@/components/agents/ai-playground';
 import { KiesseClientBookingPanel } from '@/components/agents/kiesse-client-booking-panel';
 import { KiesseSalesFollowupPanel } from '@/components/agents/kiesse-sales-followup-panel';
+import { KiesseAgentReplyPanel } from '@/components/agents/kiesse-agent-reply-panel';
 import { KiesseOperationsPanel } from '@/components/agents/kiesse-operations-panel';
 import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
@@ -319,6 +320,7 @@ export default function AgentsPage() {
           </TabsContent>
 
           <TabsContent value="setup" className="mt-4">
+            {canViewUsage && <KiesseAgentReplyPanel key={accountId ?? 'no-account'} />}
             {visibleProfiles.length > 0 && (
               <section aria-label="Configuração independente dos agentes" className="mb-6 space-y-4">
                 <h2 className="text-lg font-semibold text-foreground">Configuração dos agentes Kiesse</h2>

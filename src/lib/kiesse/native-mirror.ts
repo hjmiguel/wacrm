@@ -19,6 +19,8 @@ export type MirrorMessageEvent = {
   text: string
   created_at: string
   ai_generated: boolean
+  /** Present only on replies written by a CRM agent. */
+  agent_reply_id?: string
 }
 
 export type MirrorStatusEvent = {
@@ -27,6 +29,10 @@ export type MirrorStatusEvent = {
   wamid: string
   status: 'sent' | 'delivered' | 'read' | 'failed'
   created_at: string
+  agent_reply_id?: string
+  error_code?: number | null
+  error_title?: string | null
+  error_details?: string | null
 }
 
 export const QUOTE_EVENT_ACTIONS = ['quote_viewed', 'quote_expired', 'booking_requested'] as const
@@ -179,7 +185,14 @@ export function parseMirrorEvent(raw: Uint8Array, allowedPhoneIds: string | read
 
     if (event.event_type === 'status') {
       if (!['sent', 'delivered', 'read', 'failed'].includes(event.status)) return null
+      const str = (v: unknown, max: number) => (typeof v === 'string' && v ? v.slice(0, max) : null)
       return {
+        ...(typeof event.agent_reply_id === 'string' && UUID_RE.test(event.agent_reply_id) ? {
+          agent_reply_id: event.agent_reply_id.toLowerCase(),
+          error_code: Number.isInteger(event.error_code) && event.error_code >= 0 && event.error_code <= 2147483647 ? event.error_code : null,
+          error_title: str(event.error_title, 255),
+          error_details: str(event.error_details, 500),
+        } : {}),
         event_type: 'status',
         phone_number_id: event.phone_number_id,
         wamid: event.wamid,
@@ -196,6 +209,8 @@ export function parseMirrorEvent(raw: Uint8Array, allowedPhoneIds: string | read
         (event.direction === 'inbound' && event.ai_generated)) return null
 
     return {
+      ...(event.direction === 'outbound' && typeof event.agent_reply_id === 'string' && UUID_RE.test(event.agent_reply_id)
+        ? { agent_reply_id: event.agent_reply_id.toLowerCase() } : {}),
       event_type: 'message',
       phone_number_id: event.phone_number_id,
       wamid: event.wamid,
