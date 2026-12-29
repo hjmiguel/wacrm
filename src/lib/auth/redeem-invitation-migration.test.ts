@@ -14,6 +14,14 @@ const tablesWithoutDomainData = new Set([
   "account_invitations",
   "member_presence",
   "pending_message_statuses",
+  // Kiesse agent replies (087). Settings and their audit are a channel switch
+  // and its change log, created only for a mirrored account; replies require
+  // a conversation. redeem_invitation already checks conversations and
+  // kiesse_mirror_accounts. Accepted residual case: if the mirror row is
+  // later removed, only the switch and its log stay unguarded (no customer data).
+  "kiesse_agent_reply_settings",
+  "kiesse_agent_reply_settings_audit",
+  "kiesse_agent_replies",
 ]);
 
 function accountScopedTables(): Set<string> {

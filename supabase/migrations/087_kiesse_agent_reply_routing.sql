@@ -65,14 +65,22 @@ create or replace function public.set_kiesse_agent_reply_setting(
 declare v_prev jsonb; v_new jsonb;
 begin
   perform pg_advisory_xact_lock(hashtextextended(p_account_id::text, 712026));
+  select to_jsonb(s) into v_prev from public.kiesse_agent_reply_settings s
+    where account_id = p_account_id and phone_number_id = p_phone_number_id;
+  -- Só se cria um parâmetro para uma conta e canal espelhados, ligado ou desligado.
+  -- Única excepção: desligar um parâmetro já existente depois de removido o espelho.
+  if not exists (
+    select 1 from public.kiesse_mirror_accounts
+    where account_id = p_account_id and phone_number_id = p_phone_number_id
+  ) and not (p_enabled is false and v_prev is not null) then
+    raise exception 'mirror channel unavailable';
+  end if;
   if p_enabled and not exists (
     select 1 from public.kiesse_mirror_accounts
     where account_id = p_account_id and phone_number_id = p_phone_number_id and enabled
   ) then
     raise exception 'mirror channel unavailable';
   end if;
-  select to_jsonb(s) into v_prev from public.kiesse_agent_reply_settings s
-    where account_id = p_account_id and phone_number_id = p_phone_number_id;
   insert into public.kiesse_agent_reply_settings as s
     (account_id, phone_number_id, enabled, pause_ai_on_reply, dedupe_seconds, updated_by)
   values (p_account_id, p_phone_number_id, p_enabled, p_pause_ai, p_dedupe_seconds, p_user_id)
