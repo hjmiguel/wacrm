@@ -170,6 +170,9 @@ export async function POST(request: Request) {
         interactivePayload: interactive_payload,
         replyToMessageId: reply_to_message_id,
         senderId: userId,
+        // Human reply from the dashboard: may follow the conversation's
+        // origin channel (off by default). The public API never sets this.
+        humanReply: { operationId: body.operation_id ?? null },
       })
 
       return NextResponse.json({
