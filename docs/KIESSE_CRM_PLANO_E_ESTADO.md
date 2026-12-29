@@ -5242,12 +5242,20 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 
 ### 5.70 Respostas da equipa no CRM pelo canal de origem (29/12/2026)
 
-**Estado.** Preparado e testado localmente. Não está activo nem publicado.
+**Estado.** Publicado em produção na mbanji.ao e no CRM a 29/12/2026, com o parâmetro **desligado**. A activação depende de aprovação separada.
 
 **Problema.** As respostas escritas pela equipa no CRM saíam sempre pelo canal anfitrião, o único configurado para envio directo. Nas conversas do canal cliente, a Meta recusava com o erro 131047.
 
 **Configuração primeiro.** Nenhuma definição existente resolvia o encaminhamento. Foram reutilizados a assinatura HMAC do handoff, o serviço de envio do canal cliente, a fila do espelho e a pausa da Kiesse.
 
-**Desenvolvimento.** Ramo `kiesse/agent-reply-origin-channel` (commit `98b6c1c`). Novo parâmetro por workspace e canal em Agentes de IA → Configuração, desligado por omissão, reservado a administradores, com validação e auditoria. Quando ligado, a resposta segue pelo canal da última mensagem recebida, através de um endpoint assinado na mbanji.ao. Aceita apenas texto na janela de 24 horas, impede duplicados e devolve ao CRM o estado final com o código de erro. O webhook, o trigger de protecção do espelho e os envios automáticos do CRM não foram alterados.
+**Desenvolvimento.** Novo parâmetro por workspace e canal em Agentes de IA → Configuração, desligado por omissão, reservado a administradores, com validação e auditoria. Quando ligado, a resposta segue pelo canal da última mensagem recebida, através de um endpoint assinado na mbanji.ao. Aceita apenas texto na janela de 24 horas, impede duplicados e devolve ao CRM o estado final com o código de erro. O webhook, o trigger de protecção do espelho e os envios automáticos do CRM não foram alterados.
 
-**Testes.** Com a Meta simulada: 28/28 na mbanji.ao, 20/20 de integração e 322/322 no vitest. Nenhuma mensagem real foi enviada. Os passos de publicação e reversão estão em `docs/kiesse-agent-reply-routing.md`, no ramo indicado.
+**Ajuste antes da publicação.** A migração 087 só permite criar o parâmetro, ligado ou desligado, para uma conta e canal espelhados. Única excepção: desligar um parâmetro já existente depois de removido o espelho. As três tabelas novas ficaram isentas no teste da guarda de `redeem_invitation`, que não foi alterada, porque essa guarda já verifica `conversations` e `kiesse_mirror_accounts`. Caso residual aceite: se o registo de espelho for removido mais tarde, só o interruptor e o seu histórico ficam sem guarda, sem dados de clientes.
+
+**Testes.** Com a Meta simulada: 28/28 na mbanji.ao, 21/21 de integração e 2168/2168 no vitest completo. Verificação de tipos e compilação sem erros. Nenhuma mensagem real foi enviada.
+
+**Publicação.** Cópias de segurança prévias no servidor. Aplicados `README-KIESSE-AGENT-REPLY.sql` na mbanji.ao, a migração 087 no CRM e o patch PHP (13:22 WAT). PR #19 integrado em `main` no commit `73b5442`; build do CRM `01a2c1c1-a600-7b95-a708-2d149bb05a89`, publicado às 13:24 WAT.
+
+**Verificações em produção.** `/api/health` do CRM, página inicial e um anúncio da mbanji.ao com 200. Endpoint da mbanji.ao sem assinatura e rota de configuração sem sessão recusados com 401. Nenhuma linha de configuração, auditoria ou respostas; o encaminhamento continua directo. `KIESSE_BOOKING_SYNC_SCOPE=all` e `KIESSE_BOOKING_SYNC_TEST_MODE=false` mantidos. Fila do espelho sem pendentes nem falhas novas (mantêm-se 10 falhas antigas, de 20–22/12). Sem erros novos nos registos. Avaliação só de leitura do seguimento comercial idêntica à anterior. Por verificar: tráfego real depois da publicação (não houve mensagens novas nesse intervalo), o painel com sessão de administrador e um envio real.
+
+**Reversão.** Imediata: desligar o parâmetro. Completa: com o parâmetro desligado e a fila do espelho vazia, reverter o commit `73b5442` no CRM (build anterior `01a2b46e-2e47-7fca-a5d2-42f46a53cd22`, commit `2bb3c88`), repor as cópias dos três ficheiros PHP e remover os novos. Só depois, se necessário, aplicar `supabase/rollbacks/087_kiesse_agent_reply_routing.down.sql` e os `DROP TABLE` indicados no SQL da mbanji.ao. Detalhes em `docs/kiesse-agent-reply-routing.md`.
