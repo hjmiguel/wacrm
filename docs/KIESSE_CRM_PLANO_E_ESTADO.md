@@ -5239,3 +5239,15 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 - `https://mbanji.ao/event` responde HTTP 200. As 19 páginas novas respondem HTTP 200, mostram o cartão de divulgação e a capa em `uploads/mba103/`, sem formulário de venda. As 19 capas respondem HTTP 200. As 19 páginas novas aparecem na listagem paginada de `/event`.
 - Ensaio interno do modelo, sem ferramentas e sem envio de WhatsApp: num pedido de pacotes de Réveillon em Luanda, e de casa para o Réveillon, a resposta listou hotéis com gala, jantares e festas, indicou `https://mbanji.ao/event`, disse que não há casas privadas disponíveis para o Réveillon e que a Mbanji não vende bilhetes nem gera referência Multicaixa. Num pedido fora de Luanda, indicou Doce Mar (Cabo Ledo), Hotel FLOW (Benguela), El Mar Dourado e BAYAYA (Namibe), com a mesma ressalva de divulgação.
 - Nenhuma mensagem WhatsApp nem email foi enviado nesta actualização.
+
+### 5.70 Respostas da equipa no CRM pelo canal de origem (29/12/2026)
+
+**Estado.** Preparado e testado localmente. Não está activo nem publicado.
+
+**Problema.** As respostas escritas pela equipa no CRM saíam sempre pelo canal anfitrião, o único configurado para envio directo. Nas conversas do canal cliente, a Meta recusava com o erro 131047.
+
+**Configuração primeiro.** Nenhuma definição existente resolvia o encaminhamento. Foram reutilizados a assinatura HMAC do handoff, o serviço de envio do canal cliente, a fila do espelho e a pausa da Kiesse.
+
+**Desenvolvimento.** Ramo `kiesse/agent-reply-origin-channel` (commit `98b6c1c`). Novo parâmetro por workspace e canal em Agentes de IA → Configuração, desligado por omissão, reservado a administradores, com validação e auditoria. Quando ligado, a resposta segue pelo canal da última mensagem recebida, através de um endpoint assinado na mbanji.ao. Aceita apenas texto na janela de 24 horas, impede duplicados e devolve ao CRM o estado final com o código de erro. O webhook, o trigger de protecção do espelho e os envios automáticos do CRM não foram alterados.
+
+**Testes.** Com a Meta simulada: 28/28 na mbanji.ao, 20/20 de integração e 322/322 no vitest. Nenhuma mensagem real foi enviada. Os passos de publicação e reversão estão em `docs/kiesse-agent-reply-routing.md`, no ramo indicado.
