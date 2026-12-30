@@ -5259,3 +5259,15 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 **Verificações em produção.** `/api/health` do CRM, página inicial e um anúncio da mbanji.ao com 200. Endpoint da mbanji.ao sem assinatura e rota de configuração sem sessão recusados com 401. Nenhuma linha de configuração, auditoria ou respostas; o encaminhamento continua directo. `KIESSE_BOOKING_SYNC_SCOPE=all` e `KIESSE_BOOKING_SYNC_TEST_MODE=false` mantidos. Fila do espelho sem pendentes nem falhas novas (mantêm-se 10 falhas antigas, de 20–22/12). Sem erros novos nos registos. Avaliação só de leitura do seguimento comercial idêntica à anterior. Por verificar: tráfego real depois da publicação (não houve mensagens novas nesse intervalo), o painel com sessão de administrador e um envio real.
 
 **Reversão.** Imediata: desligar o parâmetro. Completa: com o parâmetro desligado e a fila do espelho vazia, reverter o commit `73b5442` no CRM (build anterior `01a2b46e-2e47-7fca-a5d2-42f46a53cd22`, commit `2bb3c88`), repor as cópias dos três ficheiros PHP e remover os novos. Só depois, se necessário, aplicar `supabase/rollbacks/087_kiesse_agent_reply_routing.down.sql` e os `DROP TABLE` indicados no SQL da mbanji.ao. Detalhes em `docs/kiesse-agent-reply-routing.md`.
+
+### 5.71 Publicação de llms.txt para assistentes de inteligência artificial (30/12/2026)
+
+**Estado.** Publicados a 30/12/2026, a pedido do responsável, os ficheiros estáticos https://mbanji.ao/llms.txt e https://mbanji.ao/llms-full.txt na raiz pública da mbanji.ao.
+
+**Conteúdo.** Índice em português, segundo a especificação de llmstxt.org, com um breve resumo em inglês: serviços, destinos, ajuda e reservas, apresentação e parcerias, termos e políticas, e recursos opcionais. O guia completo descreve as categorias e o processo de reserva. Os ficheiros contêm apenas informação pública e contactos comerciais autorizados, sem preços específicos. São ficheiros estáticos e devem ser actualizados manualmente quando a informação pública mudar.
+
+**Publicação.** Não existiam ficheiros llms.txt ou llms-full.txt anteriores. Foi guardada uma cópia de segurança privada de robots.txt e de .htaccess. Acrescentada ao .htaccess uma regra exclusiva para os dois ficheiros, para declarar UTF-8. O robots.txt não foi alterado: permite os robôs de inteligência artificial e indica o sitemap. Não foi necessário desenvolver código na aplicação, porque o servidor já entrega directamente os ficheiros estáticos existentes na raiz.
+
+**Verificação.** Ambos respondem HTTP 200 com `text/plain; charset=UTF-8`, com acentos correctos e conteúdo idêntico ao preparado. Os endereços www redireccionam com HTTP 301 para o domínio principal. Todos os links incluídos responderam HTTP 200. A página inicial e as listagens continuam a funcionar, e um endereço inexistente continua a devolver HTTP 404. Observação: o sitemap de notícias listado no índice de sitemaps responde HTTP 404; não foi incluído nos novos ficheiros.
+
+**Reversão.** Remover os dois novos ficheiros da raiz pública e repor a cópia anterior de .htaccess, preservando eventuais alterações posteriores.
