@@ -5294,3 +5294,20 @@ O template `kiesse_commercial_booking_notify_template` = `host_booking_created` 
 - Não foram alteradas outras definições da Kiesse, a venda de bilhetes de eventos (continua desactivada) nem o parâmetro do canal das respostas da equipa no CRM.
 
 **Reversão.** Repor o prompt da versão 12 a partir de `storage/app/backups/mba110-kiesse-eventos-20261231/kiesse_system_prompt.txt` (script `rollback.php` na mesma pasta). A versão 12 continua arquivada em `kiesse_prompt_versions`.
+
+### 5.73 Remoção da diretriz sazonal de dezembro de 2026 na Kiesse (01/01/2027)
+
+**Pedido.** Em 1 de janeiro de 2027, remover automaticamente o bloco «DIRETRIZ SAZONAL — DEZEMBRO 2026» do prompt da Kiesse na mbanji.ao, para que as reservas de casas e dos restantes alojamentos voltem ao funcionamento normal.
+
+**Configuração primeiro.**
+- O prompt activo é o campo editável «Current system prompt» (`kiesse_system_prompt`, Definições > WhatsApp), lido por `SystemPromptService::current()`. Antes da remoção, o serviço devolvia a versão 13 e ainda incluía o bloco sazonal.
+- Não existia um interruptor sazonal separado. A remoção foi feita por configuração nesse campo, sem código novo.
+
+**Cópia de segurança.** Antes da alteração foi criada a pasta `storage/app/backups/kiesse-jan2027-20270101/`, com o prompt anterior, a definição correspondente, as versões arquivadas até à versão 13, o texto do bloco removido e um script de reposição.
+
+**Alteração.** Foi removido apenas o bloco que começa no título «DIRETRIZ SAZONAL — DEZEMBRO 2026» e se prolongava até ao fim do prompt, incluindo o catálogo de pacotes e festas de Réveillon 2026/2027. Todo o texto anterior ficou intacto, incluindo a regra permanente sobre bilhetes, entrada e procedimentos de eventos. A cache da definição foi limpa para o serviço ler de imediato o prompt actualizado.
+- `SystemPromptService::current()` passou a devolver a versão 14, sem o bloco sazonal, sem o catálogo de Réveillon e sem a restrição de dezembro sobre casas e restantes alojamentos.
+- A versão 14 ficou arquivada em `kiesse_prompt_versions`, e a alteração ficou registada no histórico de definições da Kiesse.
+- Não foi enviada nenhuma mensagem de teste no WhatsApp.
+
+**Reversão.** Repor o prompt anterior a partir de `storage/app/backups/kiesse-jan2027-20270101/kiesse_system_prompt.txt` (script `rollback.php` na mesma pasta). A versão 13 continua arquivada em `kiesse_prompt_versions`.
